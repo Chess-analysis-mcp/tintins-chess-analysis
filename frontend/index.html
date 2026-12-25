@@ -10,17 +10,19 @@
     <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png" />
     <link rel="icon" href="/favicon.ico" sizes="any" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <meta name="theme-color" content="#1f2733" />
+    <meta name="theme-color" content="#0e1014" />
     <!-- Vendored locally (frontend/vendor) so the board renders fully offline — no CDN. -->
     <link rel="stylesheet" href="/vendor/chessground.base.css" />
     <link rel="stylesheet" href="/vendor/chessground.brown.css" />
     <link rel="stylesheet" href="/vendor/chessground.cburnett.css" />
     <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/review.css" />
   </head>
   <body>
     <header>
       <h1>
-        Tintin's AI Chess Analysis
+        <svg class="brand-mark" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="10" fill="#2488f6"/><path d="M8 28h20v-3H8zm2-5h16c-1-12-3-15-12-17l.5 4-7 6 2 4 7-3c0 3-4 3-6.5 6" fill="white"/><circle cx="14" cy="13" r="1.25" fill="#287bd7"/></svg>
+        <span>Tintin<span class="brand-suffix"> Chess</span></span>
         <span class="help" tabindex="0" aria-label="Keyboard shortcuts">?
           <span class="help-tip" role="tooltip">
             <b>Keyboard shortcuts</b>
@@ -39,16 +41,15 @@
         <button id="mode-analyze" class="mode-seg active" type="button">Analyze</button>
         <button id="mode-puzzles" class="mode-seg" type="button">Puzzles</button>
       </div>
-      <div id="game-meta" class="muted">Waiting to open a game…</div>
       <!-- Right-aligned header actions, kept together as one group so they never split across rows
            when the header wraps on narrower windows. -->
       <div class="hdr-actions">
         <button id="phone-toggle" class="hist-toggle" type="button" title="Use this board on your phone"
-          aria-label="Use this board on your phone" aria-expanded="false" aria-controls="phone-pop"><span class="ico">📱</span> <span class="lbl">Phone</span></button>
+          aria-label="Use this board on your phone" aria-expanded="false" aria-controls="phone-pop"><svg viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg> <span class="lbl">Phone</span></button>
         <button id="settings-toggle" class="hist-toggle" title="Settings"
-          aria-label="Settings"><span class="ico">⚙</span> <span class="lbl">Settings</span></button>
+          aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M4 7h3m5 0h8M4 17h8m5 0h3"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg> <span class="lbl">Settings</span></button>
         <button id="history-toggle" class="hist-toggle" title="Show / hide the games panel"
-          aria-label="Toggle games panel"><span class="ico">☰</span> <span class="lbl">Games</span></button>
+          aria-label="Toggle games panel"><svg viewBox="0 0 24 24"><path d="M4 5h16v15H4zM14 5v15"/></svg> <span class="lbl">Games</span></button>
       </div>
     </header>
 
@@ -74,7 +75,7 @@
 
     <main>
       <section class="board-col">
-        <div id="scoreboard" class="scoreboard" hidden></div>
+        <div id="player-top" class="player-line"></div>
         <div class="board-wrap">
           <div id="evalbar"><div id="evalbar-fill"></div><div id="evalbar-mate"></div></div>
           <div id="board" class="cg-wrap"></div>
@@ -95,37 +96,12 @@
           <button type="button" id="pz-review-next" title="Next move (→)">›</button>
         </div>
 
-        <div id="graph-wrap">
-          <svg id="graph" preserveAspectRatio="none"></svg>
-          <div id="analysis-progress" hidden>
-            <div id="analysis-progress-label">Analyzing…</div>
-            <div id="analysis-progress-track"><div id="analysis-progress-fill"></div></div>
-          </div>
+        <div id="player-bottom" class="player-line"></div>
+        <div class="board-actions">
+          <button type="button" id="board-flip" title="Flip the board (F)" aria-label="Flip board">
+            <svg viewBox="0 0 24 24"><path d="M4 8h15l-4-4M20 16H5l4 4"/></svg>
+          </button>
         </div>
-
-        <div class="controls">
-          <!-- Icons and labels are wrapped in spans (.ico / .lbl / .lbl-long) only so the phone
-               layout can restyle this row as a bottom toolbar; on desktop they render as plain text. -->
-          <div class="ctrl-group">
-            <button id="back" title="Back one move (←)"><span class="ico">◀</span> <span class="lbl">Back</span></button>
-            <button id="fwd" title="Forward one move (→ or Space)"><span class="lbl">Forward</span> <span class="ico">▶</span></button>
-          </div>
-          <div class="ctrl-group">
-            <button id="prev-mistake" title="Previous mistake (p)"><span class="ico">‹</span> <span class="lbl">Mistake</span></button>
-            <button id="next-mistake" title="Next mistake (n)"><span class="lbl">Mistake</span> <span class="ico">›</span></button>
-            <button id="reset" title="Snap back to the move under review"><span class="ico">↩</span> <span class="lbl">Reset<span class="lbl-long"> to move</span></span></button>
-          </div>
-          <label class="toggle" title="Toggle best-move arrows (l)">
-            <input type="checkbox" id="best-toggle" /><span class="ico ico-phone">💡</span> <span class="lbl"><span class="lbl-long">Show </span>best<span class="lbl-long"> move</span></span>
-          </label>
-          <label class="toggle" title="Toggle threat arrows (t) — what the side that just moved is threatening, in yellow">
-            <input type="checkbox" id="threat-toggle" /><span class="ico ico-phone">⚠</span> <span class="lbl"><span class="lbl-long">Show </span>threats</span>
-          </label>
-          <button id="flip-review" type="button" hidden
-            title="Re-analyse this same game from the other player's perspective (in case the wrong side was picked)"><span class="ico">↺</span> <span class="lbl"><span class="lbl-long">Review </span>other side</span></button>
-        </div>
-
-        <div id="status" class="status"></div>
       </section>
 
       <!-- Puzzle mode: a single slim rail beside the board (the dense 3-column analysis layout is
@@ -249,51 +225,89 @@
         <div class="grip"><span></span><span></span><span></span></div>
       </div>
 
-      <aside class="side-col">
-        <!-- Templated "quick" summary. Once the fuller AI (Snowie) summary is on screen it's
-             collapsed behind this toggle, expandable on demand (syncQuickSummary in main.js). -->
-        <button id="coach-toggle" class="coach-toggle" type="button" hidden></button>
-        <div id="coach" class="coach" hidden></div>
-        <!-- AI summary lives in this scrolling column so the board column stays short enough to pin
-             (see .board-col position:sticky in styles.css). Per-move feedback (#comment / #verdict)
-             sits lower, between the Moves list and Mistakes. -->
-        <div class="coach-ai-wrap">
-          <button id="coach-ai-btn" class="coach-ai-btn" hidden
-            title="Have Snowie write a fuller coaching summary of this game (uses the AI chosen in Settings)">
-            ✨ Generate AI coach (Snowie) summary
-          </button>
-          <div id="coach-ai" class="coach-ai" hidden></div>
-        </div>
-        <section id="movelist-panel" class="movelist-panel">
-          <div class="movelist-head">
-            <h2>Moves</h2>
-            <button id="movelist-expand" type="button" class="movelist-expand">Show all ▾</button>
+      <aside class="side-col" aria-label="Game analysis">
+        <div class="review-heading">
+          <div class="engine-label"><span class="live-dot"></span><strong id="engine-name">Stockfish</strong>
+            <span id="engine-depth"></span></div>
+          <div class="tools">
+            <label class="tool"><input type="checkbox" id="best-toggle" />Best lines</label>
+            <label class="tool"><input type="checkbox" id="threat-toggle" />Threats</label>
           </div>
-          <ol id="movelist" class="movelist compact"></ol>
+        </div>
+        <div id="engine-pv" class="engine-pv" hidden></div>
+        <div id="graph-wrap">
+          <svg id="graph" role="img" aria-label="Win chances throughout the game. Click to navigate." preserveAspectRatio="none"></svg>
+          <div id="graph-tip" hidden></div>
+          <div id="analysis-progress" hidden>
+            <div id="analysis-progress-label">Analyzing…</div>
+            <div id="analysis-progress-track"><div id="analysis-progress-fill"></div></div>
+          </div>
+        </div>
+        <div id="move-strip" aria-label="Moves"></div>
+        <div class="transport">
+          <button id="first-move" title="Start of game (↑)" aria-label="Start of game"><svg viewBox="0 0 24 24"><path d="M6 5v14m12-13-7 6 7 6"/></svg></button>
+          <button id="back" title="Back (←)" aria-label="Previous move"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button>
+          <button id="fwd" title="Next (→)" aria-label="Next move"><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>
+          <button id="last-move" title="End of game (↓)" aria-label="End of game"><svg viewBox="0 0 24 24"><path d="m6 6 7 6-7 6m12-13v14"/></svg></button>
+          <button id="prev-mistake" title="Previous mistake (p)" aria-label="Previous mistake"><svg viewBox="0 0 24 24"><path d="M4 12h16M9 7l-5 5 5 5"/></svg></button>
+          <button id="next-mistake" title="Next mistake (n)">Next mistake <span>→</span></button>
+        </div>
+        <section class="focus-card">
+          <div id="status" class="status" aria-live="polite"></div>
+          <div id="explanation" aria-live="polite"></div>
+          <div id="comment" class="comment"></div>
+          <div id="verdict" class="verdict"></div>
+          <button id="reset" title="Return to the position before the move" hidden>Return to position</button>
         </section>
-        <!-- Per-move feedback: the mistake explanation (#comment) + technical verdict (#verdict),
-             between Moves and Mistakes. Both update as you step through the moves. -->
-        <div id="comment" class="comment"></div>
-        <div id="verdict" class="verdict"></div>
-        <h2>Mistakes</h2>
-        <ol id="mistakes" class="mistakes"></ol>
-        <div class="chat-panel">
-          <h2>Ask your AI coach (Snowie)</h2>
-          <p class="muted chat-hint">
-            Ask Snowie about the current board position (uses the AI chosen in Settings).
-          </p>
-          <div id="chat-messages" class="chat-messages"></div>
-          <form id="chat-form" class="chat-form">
-            <input id="chat-input" type="text" autocomplete="off"
-              placeholder="e.g. why is this bad? · what should I do here?" />
-            <button type="submit" id="chat-send" aria-label="Send" title="Send">→</button>
-          </form>
+        <nav class="review-tabs" aria-label="Review panels">
+          <button data-panel-view="report" aria-pressed="true">Report</button>
+          <button data-panel-view="moves" aria-pressed="false">Moves</button>
+          <button data-panel-view="coach" aria-pressed="false">AI coach</button>
+        </nav>
+        <div class="panel-scroll">
+          <section id="view-report" class="review-view">
+            <div id="scoreboard" class="scoreboard" hidden></div>
+            <div id="game-meta" class="muted">Select a game to begin.</div>
+            <button id="flip-review" type="button" hidden>Review other side</button>
+            <button type="button" id="recheck" hidden>Reanalyze at current settings</button>
+          </section>
+          <section id="view-moves" class="review-view" hidden>
+            <section id="movelist-panel" class="movelist-panel">
+              <div class="movelist-head">
+                <h2>All moves</h2>
+                <button id="movelist-expand" type="button" class="movelist-expand">Show all ▾</button>
+              </div>
+              <ol id="movelist" class="movelist compact"></ol>
+            </section>
+            <h2 id="errors-title">Key moments</h2>
+            <ol id="mistakes" class="mistakes"></ol>
+          </section>
+          <section id="view-coach" class="review-view" hidden>
+            <div class="chat-panel">
+              <h2 id="coach-connection">Snowie · AI coach</h2>
+              <div id="chat-messages" class="chat-messages" aria-live="polite"></div>
+              <form id="chat-form" class="chat-form">
+                <input id="chat-input" type="text" autocomplete="off" aria-label="Ask your coach"
+                  placeholder="Ask about this position…" />
+                <button type="submit" id="chat-send" aria-label="Send" title="Send">↑</button>
+              </form>
+              <p class="muted chat-hint">Questions include this position, engine lines and the game’s moves.</p>
+            </div>
+            <button id="coach-toggle" class="coach-toggle" type="button" hidden></button>
+            <div id="coach" class="coach" hidden></div>
+            <div class="coach-ai-wrap">
+              <button id="coach-ai-btn" class="coach-ai-btn" hidden>Generate game summary</button>
+              <div id="coach-ai" class="coach-ai" hidden></div>
+            </div>
+          </section>
         </div>
       </aside>
 
       <aside class="history-col" id="history-col">
         <div class="hist-head">
-          <h2>Games</h2>
+          <h2>Games <span id="history-count"></span></h2>
+          <button type="button" id="library-sync" title="Sync linked accounts">Sync</button>
+          <button id="insights-toggle" aria-pressed="false">Insights</button>
           <button id="history-collapse" class="hist-x" title="Hide panel" aria-label="Hide panel">×</button>
         </div>
         <div class="seg" role="tablist">
@@ -345,13 +359,14 @@
           <input id="paste-username" type="text" autocomplete="off"
             placeholder="your username (optional — for multi-game files)" />
         </form>
+        <input type="search" id="game-search" placeholder="Search opponents or openings" aria-label="Search games" />
         <div id="history-status" class="hist-status"></div>
         <ol id="history-list" class="history"></ol>
 
 
         <!-- Cross-game insights: recurring themes + stats aggregated from every analyzed game in
              the chosen time window (GET /api/insights). Refreshes as new games are analyzed. -->
-        <section id="insights" class="insights">
+        <section id="insights" class="insights" hidden>
           <div class="insights-head">
             <h2>Insights</h2>
             <select id="insights-period" title="Time period" aria-label="Insights time period">
@@ -419,10 +434,10 @@
           <label class="set-field set-check">
             <span class="set-check-row">
               <input id="set-chesscom-sync" type="checkbox" />
-              <span class="set-label">Auto-sync new Chess.com games on launch</span>
+              <span class="set-label">Automatically sync Chess.com games</span>
             </span>
-            <span class="set-hint">On each launch, check your most recent Chess.com games and analyze any
-              not already reviewed. Off: fetch only when you press ⟳ Sync in the Games panel.</span>
+            <span class="set-hint">Save new games on launch, when browsing your games and every two
+              minutes while the board is visible. With this off, press Sync to import.</span>
           </label>
 
           <div id="chesscom-sync-max-field" class="set-field" hidden>
@@ -452,7 +467,7 @@
           <label class="set-field set-check">
             <span class="set-check-row">
               <input id="set-coach-ai-auto" type="checkbox" />
-              <span class="set-label">Auto-generate AI coach (Snowie) summary <span class="set-opt">(uses the AI chosen in Settings)</span></span>
+              <span class="set-label">Automatically generate AI summaries</span>
             </span>
             <span class="set-hint">Auto-write the fuller summary for every game, instead of pressing the
               button under the board. The quick side-panel summary always shows.</span>
@@ -463,7 +478,7 @@
               <input id="set-personalize" type="checkbox" />
               <span class="set-label">Personalize AI coach with my history</span>
             </span>
-            <span class="set-hint">Include your cross-game history so Snowie coaches you on recurring
+            <span class="set-hint">Include your cross-game history so the coach can advise you on recurring
               patterns. Turn off to send fewer tokens.</span>
           </label>
 
@@ -472,8 +487,8 @@
               <input id="set-coach-ai-persist" type="checkbox" />
               <span class="set-label">Remember AI coach summaries between sessions</span>
             </span>
-            <span class="set-hint">On (default): a generated Snowie summary is saved with the game, so
-              reopening it later shows the saved text instead of spending Claude to regenerate. Use the
+            <span class="set-hint">On (default): a generated summary is saved with the game, so
+              reopening it later shows the saved text without regenerating. Use the
               ⟳ on the summary to re-run it anyway. Off: summaries regenerate each time you reopen.</span>
           </label>
 
@@ -552,6 +567,15 @@
 
         <!-- Engine & AI: local paths / local model. -->
         <div class="set-panel" data-panel="system">
+          <label class="set-field">
+            <span class="set-label">Review depth</span>
+            <select id="set-depth">
+              <option value="14">14 · Quick</option><option value="16">16 · Standard</option>
+              <option value="18">18 · Deep</option><option value="20">20 · Detailed</option>
+            </select>
+            <span class="set-hint">Higher depths take longer. Saved games retain their previous analysis.
+              Use Reanalyze in Report to apply a new depth.</span>
+          </label>
           <div class="set-field">
             <label class="set-check-row set-check">
               <input id="set-lan-access" type="checkbox" />
@@ -579,7 +603,9 @@
           <div class="set-field">
             <span class="set-label">AI coach</span>
             <span id="set-ai-backend" class="set-hint"></span>
-            <span class="set-hint">The default is your Claude subscription. Optionally pick another:</span>
+            <span class="set-hint">Claude Code is the default. Choose a different provider below.</span>
+            <span class="set-hint" id="connection-state" role="status"></span>
+            <button type="button" class="linklike" id="check-coach">Check saved connection</button>
 
             <details class="set-ai-opt" id="set-ai-opt-local">
               <summary><span class="set-ai-name">Local or custom model</span>
@@ -642,7 +668,7 @@
                 <span id="set-codex-status" class="set-hint"></span>
                 <details class="set-more">
                   <summary>More info</summary>
-                  <p class="set-hint">No extra cost: it shares your plan's Codex usage limits. One-time
+                  <p class="set-hint">This uses your ChatGPT plan’s Codex allowance. One-time
                     setup: install the Codex CLI (<code>npm install -g @openai/codex</code>), run
                     <code>codex login</code> in a terminal and choose <b>Sign in with ChatGPT</b>.
                     Codex runs with its tools switched off, so it can't run or change anything on
