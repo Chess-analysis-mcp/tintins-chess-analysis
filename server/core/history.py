@@ -647,6 +647,28 @@ def _clean_date(headers: dict) -> Optional[str]:
     return raw.replace(".", "-")
 
 
+def _played_at(headers: dict) -> str:
+    """Sortable PGN time. Prefer UTC start over local clocks or the import date."""
+    for day, clock in (("UTCDate", "UTCTime"), ("EndDate", "EndTime"),
+                       ("Date", "StartTime"), ("Date", "Time")):
+        try:
+            stamp = headers[day].replace(".", "-") + "T" + headers[clock]
+            return datetime.fromisoformat(stamp).isoformat(timespec="seconds")
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return _clean_date(headers) or ""
+
+
+def _played_key(record: dict) -> tuple[str, str]:
+    # Older installs saved the date only. Read the tags without replaying the game.
+    from .multipgn import headers_of
+
+    played = record.get("played_at")
+    if not played and record.get("pgn"):
+        played = _played_at(headers_of(record["pgn"]))
+    return played or record.get("date") or "", record.get("analyzed_at") or ""
+
+
 def _player_result(result: str, side: str) -> Optional[str]:
     if result == "1-0":
         return "win" if side == "white" else "loss"
@@ -743,6 +765,8 @@ def build_game_record(sess: ReviewSession, data_dir: Optional[str] = None) -> di
         "platform": platform,
         "player_name": player_name,
         "date": _clean_date(headers),
+        "played_at": _played_at(headers),
+        "performance": sess.performance.get(side),
         "white": headers.get("White", "?"),
         "black": headers.get("Black", "?"),
         "result": sess.result,
@@ -896,7 +920,7 @@ def history_rows(player_id: Optional[str] = None, data_dir: Optional[str] = None
     """
     records = sorted(
         load_records(player_id=player_id, data_dir=data_dir),
-        key=lambda r: r.get("analyzed_at", ""),
+        key=_played_key,
         reverse=True,
     )
     # "Is this me?" is computed at READ time against the CURRENT identity config, not from the
@@ -919,6 +943,11 @@ def history_rows(player_id: Optional[str] = None, data_dir: Optional[str] = None
                 "speed": r.get("speed") or "unknown",
                 "opening": r.get("opening") or r.get("eco"),
                 "date": r.get("date"),
+                "played_at": _played_key(r)[0],
+                "ply_count": r.get("ply_count"),
+                "time_control": r.get("time_control"),
+                "opponent_elo": r.get("opponent_elo"),
+                "performance": r.get("performance"),
                 "counts": r.get("counts") or {},
                 "game_url": r.get("game_url"),
                 "has_pgn": bool(pgn),
@@ -1048,7 +1077,7 @@ def build_profile(player_id: str, data_dir: Optional[str] = None) -> dict:
     mine = is_my_player_id(player_id, data_dir)
     records = sorted(
         my_records(data_dir) if mine else load_records(player_id=player_id, data_dir=data_dir),
-        key=lambda r: r.get("analyzed_at", ""),
+        key=_played_key,
     )
     profile: dict = {
         "player_id": player_id,

@@ -67,6 +67,8 @@ def classify(
     Set is_best=True when the move played equals the engine's top choice.
     `thresholds` = (inaccuracy, mistake, blunder) win%-drop cutoffs; defaults to 5/10/15.
     """
+    if is_best:
+        return "best"
     inacc, mist, blund = thresholds or DEFAULT_THRESHOLDS
     drop = win_before - win_after
     if drop >= blund:
@@ -75,7 +77,7 @@ def classify(
         return "mistake"
     if drop >= inacc:
         return "inaccuracy"
-    if is_best or drop <= BEST_EPS:
+    if drop <= BEST_EPS:
         return "best"
     return "good"
 
@@ -130,14 +132,31 @@ def move_accuracy(win_before: float, win_after: float) -> float:
 
 
 def aggregate_accuracy(accuracies: list[float]) -> float:
-    """Aggregate per-move accuracies into a single per-side accuracy%.
+    """Blend the ordinary and shifted harmonic means of move accuracy.
 
-    Simple arithmetic mean to start (the plan notes this can be upgraded to
-    Lichess's volatility-weighted mean later). Empty -> 100 (no moves to fault).
+    The 10-point offset keeps a zero from annihilating the entire harmonic
+    component. Subtracting it back preserves the score of any constant list.
     """
     if not accuracies:
         return 100.0
-    return sum(accuracies) / len(accuracies)
+    n = len(accuracies)
+    ordinary = math.fsum(accuracies) / n
+    harmonic = n / math.fsum(1 / (a + 10) for a in accuracies) - 10
+    return max(0.0, min(100.0, (ordinary + harmonic) / 2))
+
+
+def performance_rating(decisions: list[float]) -> int | None:
+    """A rough single-game estimate. Never receives player ratings or move labels.
+
+    Kaufman's 10+0 population rule of thumb is 100 * (accuracy - 64).
+    Regularise small samples with ten reference decisions at 76% (1200).
+    This is a scale analogy, not a CAPS2 or Elo calculation.
+    """
+    count = len(decisions)
+    if not count:
+        return None
+    accuracy = (count * aggregate_accuracy(decisions) + 10 * 76) / (count + 10)
+    return max(100, min(3000, round((accuracy - 64) * 2) * 50))
 
 
 # --------------------------------------------------------------------------------------

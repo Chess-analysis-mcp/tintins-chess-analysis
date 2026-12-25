@@ -125,17 +125,26 @@ def post_sync_chesscom(body: SyncBody | None = None) -> JSONResponse:
         return JSONResponse({"error": str(exc)}, status_code=502)
 
     known = _known_game_urls()
-    new = [g for g in games if g.pgn and (g.url or "").strip().rstrip("/") not in known]
-    if not new:
+    pgns, sides = [], []
+    for game in games:
+        if not game.pgn or (game.url or "").strip().rstrip("/") in known:
+            continue
+        # Chess.com may use a numeric ID in the archive and a UUID in the PGN.
+        # History stores the latter. Only match game links, never a generic Site.
+        headers = multipgn.headers_of(game.pgn)
+        pgn_url = (history.game_url_from_headers(headers) or "").rstrip("/")
+        if "/game/" in pgn_url and pgn_url in known:
+            continue
+        pgns.append(game.pgn)
+        sides.append(_side_for(headers, username, "auto"))
+    if not pgns:
         return JSONResponse({"new_games": 0, "total_checked": len(games)})
 
-    pgns = [g.pgn for g in new]
-    sides = [_side_for(multipgn.headers_of(p), username, "auto") for p in pgns]
     jobs.start_batch(pgns, sides, self_handle=username, platform="chesscom")
     return JSONResponse(
         {
             "status": "pending",
-            "new_games": len(new),
+            "new_games": len(pgns),
             "total_checked": len(games),
             "first_pgn": pgns[0],
             "first_side": sides[0],

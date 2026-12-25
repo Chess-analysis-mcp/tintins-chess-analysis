@@ -57,6 +57,7 @@ class _EnginePool:
         self._pool: Queue[chess.engine.SimpleEngine] = Queue()
         self._lock = threading.Lock()
         self._started = False
+        self.name: str | None = None
         self._cache: dict[tuple[str, int, int], AnalysisResult] = {}
 
     def _spawn_one(self) -> chess.engine.SimpleEngine:
@@ -66,6 +67,7 @@ class _EnginePool:
         except FileNotFoundError as exc:
             raise RuntimeError(config.stockfish_install_hint()) from exc
         eng.configure({"Threads": config.ENGINE_THREADS, "Hash": config.ENGINE_HASH_MB})
+        self.name = eng.id.get("name")
         return eng
 
     def _ensure_started(self) -> None:
@@ -106,7 +108,8 @@ class _EnginePool:
             eng = self._pool.get()
             try:
                 infos = eng.analyse(
-                    board, chess.engine.Limit(depth=depth), multipv=multipv
+                    board, chess.engine.Limit(depth=depth), multipv=multipv,
+                    game=getattr(_REVIEW, "game", None),
                 )
             except chess.engine.EngineError as exc:
                 last_exc = exc
@@ -153,6 +156,16 @@ class _EnginePool:
 
 # Process-wide singleton pool.
 _POOL = _EnginePool()
+_REVIEW = threading.local()
+
+
+def new_game() -> None:
+    """Tell UCI to start a new game instead of inheriting the last game's search."""
+    _REVIEW.game = object()
+
+
+def engine_name() -> str | None:
+    return _POOL.name
 
 
 def analyse(fen: str, *, depth: int = config.DEFAULT_DEPTH, multipv: int = 1) -> AnalysisResult:

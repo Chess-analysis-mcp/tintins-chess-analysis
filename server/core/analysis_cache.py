@@ -31,7 +31,17 @@ from server.core.session import ReviewSession
 
 # Bump when the on-disk payload shape (or ReviewSession schema) changes incompatibly, so stale
 # files are ignored rather than mis-parsed.
-CACHE_VERSION = 1
+CACHE_VERSION = 2
+
+
+def _signature() -> list:
+    """Keep engine, skill and resource changes from silently reusing stale scores."""
+    path = config.STOCKFISH_PATH
+    try:
+        stamp = os.stat(path).st_mtime_ns
+    except OSError:
+        stamp = None
+    return [os.path.normcase(path), stamp, config.ENGINE_THREADS, config.ENGINE_HASH_MB, config.PLAYER_ELO]
 
 
 # --------------------------------------------------------------------------------------
@@ -76,6 +86,7 @@ def store(sess: ReviewSession) -> None:
         os.makedirs(_cache_dir(), exist_ok=True)
         payload = {
             "version": CACHE_VERSION,
+            "signature": _signature(),
             "side": sess.player,
             "sweep_depth": sess.sweep_depth,
             "session": json.loads(sess.model_dump_json()),
@@ -110,9 +121,14 @@ def load(pgn: str, player: str = "auto") -> Optional[ReviewSession]:
             return None
         with open(path, "r", encoding="utf-8") as fh:
             payload = json.load(fh)
-        if payload.get("version") != CACHE_VERSION:
+        if (payload.get("version") != CACHE_VERSION or payload.get("signature") != _signature()
+                or payload.get("sweep_depth") != config.SWEEP_DEPTH):
             return None
         sess = ReviewSession.model_validate(payload["session"])
+        # Identical move lists can be played from different starting positions,
+        # by different people or with different clocks. Never serve a different game.
+        if sess.pgn.strip() != pgn.strip():
+            return None
         # Fresh open: drop any saved navigation state.
         sess.current_index = 0
         sess.explore_fen = None

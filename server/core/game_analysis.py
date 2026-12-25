@@ -18,12 +18,13 @@ import chess
 import chess.pgn
 
 from server import config
-from server.core import engine, history
+from server.core import engine, history, openings
 from server.core.evaluation import (
     aggregate_accuracy,
     classify,
     classify_speed,
     move_accuracy,
+    performance_rating,
     thresholds_for_elo,
     thresholds_for_speed,
     time_control_clock,
@@ -51,7 +52,7 @@ def _signed_cp(cp: int | None, mate: int | None) -> float:
 
 def _evaluate_position(board: chess.Board, *, depth: int) -> _PosEval:
     """Evaluate `board` from the side-to-move's perspective, handling terminal cases."""
-    outcome = board.outcome(claim_draw=True)
+    outcome = board.outcome(claim_draw=False)
     if outcome is not None:
         if outcome.winner is None:  # draw of any kind
             return _PosEval(win_stm=50.0, cp_stm=0.0, best_pv_uci=[], is_terminal=True)
@@ -146,18 +147,6 @@ def _resolve_review_elo(
     return None, None
 
 
-def _depth_for_elo(elo: float | None) -> int:
-    """Deepen the sweep for stronger players so small win%-drop cutoffs aren't just noise."""
-    base = config.SWEEP_DEPTH
-    if elo is None:
-        return base
-    if elo >= 2300:
-        return max(base, 20)
-    if elo >= 1900:
-        return max(base, 18)
-    return base
-
-
 def analyze_game(
     pgn: str,
     player: str = "auto",
@@ -171,7 +160,7 @@ def analyze_game(
 
     Mistake thresholds adapt to skill: pass `elo` (normalized scale) or a named `sensitivity`
     ("casual"/"default"/"strong"/"master"), else the reviewed side's Elo is read from the PGN
-    (normalized for the detected platform). Stronger -> smaller win%-drop cutoffs + deeper sweep.
+    (normalized for the detected platform). Only coaching labels adapt to rating.
 
     `on_progress(done, total)` is called after each position is evaluated (the slow, ~linear part
     of the sweep), so a caller can drive a progress bar. Best-effort: exceptions in the callback
@@ -190,7 +179,7 @@ def analyze_game(
     # Cutoffs adapt to BOTH skill (Elo) and mode: faster time controls are more forgiving,
     # slower ones stricter, with blitz as the unchanged anchor.
     thresholds = thresholds_for_speed(thresholds_for_elo(review_elo), speed)
-    depth = depth or _depth_for_elo(review_elo)
+    depth = depth or config.SWEEP_DEPTH
 
     # Replay the mainline, collecting (board_before, move) pairs plus each move's remaining
     # clock from [%clk] comments (None when the PGN has no clocks). We still ignore NAGs and
@@ -215,6 +204,7 @@ def analyze_game(
     # the slow part of the sweep (one fixed-depth engine call per ply ⇒ roughly linear time), so
     # we report progress here for the web board's progress bar.
     pos_evals: list[_PosEval] = []
+    engine.new_game()
     total_positions = len(steps) + 1
 
     def _report(done: int) -> None:
@@ -234,6 +224,8 @@ def analyze_game(
     all_my_moves: list[MoveReview] = []
     white_accs: list[float] = []
     black_accs: list[float] = []
+    decisions: dict[str, list[float]] = {"white": [], "black": []}
+    annotations = []
 
     for i, (before, move) in enumerate(steps):
         mover_is_white = before.turn == chess.WHITE
@@ -245,19 +237,41 @@ def analyze_game(
         win_after = 100.0 - eval_next.win_stm
         cp_before = eval_at.cp_stm
         cp_after = -eval_next.cp_stm
-        acc = move_accuracy(win_before, win_after)
+        # Fixed-depth searches can disagree after playing the recommendation.
+        # Preserve the raw difference on the graph without penalising the player.
+        forced = before.legal_moves.count() == 1
+        best_uci = eval_at.best_pv_uci[0] if eval_at.best_pv_uci else None
+        optimal = forced or move.uci() == best_uci
+        acc = 100.0 if optimal else move_accuracy(win_before, win_after)
+        side = "white" if mover_is_white else "black"
+        after = steps[i + 1][0] if i + 1 < len(steps) else final_board
+        book = i < 30 and openings.is_named_position(after)
+        # Ignore trivial conversions / hopeless positions unless the move
+        # actually surrendered a meaningful chance. Keep real opening errors.
+        drop = 0.0 if optimal else win_before - win_after
+        if not forced and (drop >= 5 or (not book and 5 < win_before < 95)):
+            decisions[side].append(acc)
 
         if mover_is_white:
             white_accs.append(acc)
         else:
             black_accs.append(acc)
 
+        classification = "best" if optimal else classify(
+            win_before, win_after,
+            thresholds=thresholds if before.turn == my_turn else None,
+        )
+        if classification == "best" and not optimal:
+            classification = "good"
+        annotations.append({
+            "classification": classification, "forced": forced, "book": book,
+            "accuracy": round(acc, 1), "clock": clocks[i],
+            "win_loss": round(max(0.0, drop), 2),
+            "line": _pv_to_san(before, eval_at.best_pv_uci, max_plies=8),
+            "phase": history._phase(before.fen(), before.fullmove_number),
+        })
         if before.turn != my_turn:
-            continue  # only build full reviews for my moves
-
-        best_uci = eval_at.best_pv_uci[0] if eval_at.best_pv_uci else move.uci()
-        is_best = move.uci() == best_uci
-        classification = classify(win_before, win_after, is_best=is_best, thresholds=thresholds)
+            continue
 
         best_line_san = _pv_to_san(before, eval_at.best_pv_uci)
         best_move_san = best_line_san[0] if best_line_san else before.san(move)
@@ -300,7 +314,7 @@ def analyze_game(
             eval_after=round(cp_after, 1),
             win_before=round(win_before, 1),
             win_after=round(win_after, 1),
-            win_swing=round(win_before - win_after, 1),
+            win_swing=round(drop, 1),
             classification=classification,
             best_move_san=best_move_san,
             best_line_uci=eval_at.best_pv_uci[:12],
@@ -318,6 +332,8 @@ def analyze_game(
     ]
 
     timeline = _build_timeline(steps, pos_evals, final_board, all_my_moves, mistakes, my_turn)
+    for node, annotation in zip(timeline, annotations):
+        node.update(annotation)
 
     session = ReviewSession(
         pgn=pgn,
@@ -327,6 +343,9 @@ def analyze_game(
         speed=speed,
         accuracy_white=round(aggregate_accuracy(white_accs), 1),
         accuracy_black=round(aggregate_accuracy(black_accs), 1),
+        performance={side: performance_rating(accs) for side, accs in decisions.items()},
+        decisions={side: len(accs) for side, accs in decisions.items()},
+        engine_name=engine.engine_name(),
         all_moves=all_my_moves,
         mistakes=mistakes,
         current_index=0,
@@ -374,6 +393,7 @@ def _build_timeline(
             "node": k,
             "fen": board.fen(),
             "win_white": round(_win_white(pos_evals[k], turn), 1),
+            "cp_white": pos_evals[k].cp_stm * (1 if turn == chess.WHITE else -1),
             "mate_white": _mate_white(pos_evals[k], turn),
             "color": "white" if turn == chess.WHITE else "black",
             "move_number": board.fullmove_number,

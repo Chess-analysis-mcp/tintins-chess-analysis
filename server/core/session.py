@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 from server import config
 from server.core import openings
-from server.core.evaluation import Classification
+from server.core.evaluation import Classification, aggregate_accuracy
 
 
 class MoveReview(BaseModel):
@@ -58,6 +58,9 @@ class ReviewSession(BaseModel):
     speed: str = "unknown"
     accuracy_white: float = 100.0
     accuracy_black: float = 100.0
+    performance: dict[str, int | None] = Field(default_factory=dict)
+    decisions: dict[str, int] = Field(default_factory=dict)
+    engine_name: Optional[str] = None
     all_moves: list[MoveReview] = Field(default_factory=list)  # every move by `player`
     mistakes: list[MoveReview] = Field(default_factory=list)  # inaccuracy/mistake/blunder
     current_index: int = 0  # index into `mistakes`
@@ -115,6 +118,16 @@ def summarize_session(sess: ReviewSession) -> dict:
     Shared by the MCP `analyze_game` tool and the web `GET /api/session` route so both
     surfaces present an identical mistake list.
     """
+    phases = {}
+    for phase in ("opening", "middlegame", "endgame"):
+        scores = {}
+        for color in ("white", "black"):
+            values = [node["accuracy"] for node in sess.timeline if node.get("phase") == phase
+                      and node.get("color") == color and node.get("accuracy") is not None]
+            if values:
+                scores[color] = round(aggregate_accuracy(values), 1)
+        if scores:
+            phases[phase] = scores
     mistakes = [
         {
             "index": i,
@@ -148,11 +161,16 @@ def summarize_session(sess: ReviewSession) -> dict:
         "player": sess.player,
         "white": sess.headers.get("White", "?"),
         "black": sess.headers.get("Black", "?"),
+        "player_ratings": {"white": sess.headers.get("WhiteElo"), "black": sess.headers.get("BlackElo")},
         "opening": resolve_opening(sess),
         "speed": sess.speed,
         "time_control": sess.headers.get("TimeControl") or None,
         "accuracy_white": sess.accuracy_white,
         "accuracy_black": sess.accuracy_black,
+        "performance": sess.performance,
+        "phase_accuracy": phases,
+        "decisions": sess.decisions,
+        "engine_name": sess.engine_name,
         "num_my_moves": len(sess.all_moves),
         "num_mistakes": len(sess.mistakes),
         "mistakes": mistakes,
