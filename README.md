@@ -21,18 +21,12 @@ It has **two modes**, side by side in the same board:
   rush, and, uniquely, an AI coach that **teaches the pattern** behind each solution. It can also
   turn your **own past blunders** into practice puzzles. See [Puzzle trainer](#puzzle-trainer).
 
-![Chess Review board: the board with played, best, and refutation arrows, an eval bar, a win graph, the mistake list, the Snowie AI coach, and the Games panel](docs/screenshots/chess_new_pipeline.png)
+![Paul Morphy's 10.Nxb5, the sacrifice explanation and both players' game reports](docs/screenshots/review.png)
 
-> **Requires a Claude subscription** *(or a local model)***.** The AI-coach explanations and chat
-> (Snowie), the whole "explained in words" part, run on **headless `claude`, using your existing
-> Claude subscription** (no API key, no per-token billing). You need the [`claude`
-> CLI](https://docs.claude.com/en/docs/claude-code/overview) installed and logged in
-> (`claude login`). Prefer your own model? You can instead point the AI coach at a **local model**
-> (Ollama, LM Studio, …) or **any OpenAI-compatible provider** (with its API key), and use no Claude
-> account at all; see
-> [Run the AI on your own model](#run-the-ai-on-your-own-model-instead-of-claude). Have a ChatGPT
-> plan instead? [Use your ChatGPT subscription](#use-your-chatgpt-subscription-codex-cli). Either way, the
-> engine review itself (mistake list, eval bar, win graph, arrows) works without any of it.
+> **AI coaching is optional.** The board, move notes, reports and personal puzzles work
+> with Stockfish alone. Snowie's chat and summaries use Claude Code by default. You can also
+> [use ChatGPT via Codex](#use-your-chatgpt-subscription-codex-cli) or
+> [connect your own model](#run-the-ai-on-your-own-model-instead-of-claude).
 
 > **New here? Pick your goal:**
 > - 🎯 **I just want to review my games (and train puzzles)** → [get the app](#-i-just-want-to-review-my-games) (download on Mac, or double-click the launcher on Windows/Linux; it sets itself up).
@@ -45,25 +39,22 @@ It has **two modes**, side by side in the same board:
 
 - **Full-game review** → an ordered list of your inaccuracies / mistakes / blunders with per-side
   accuracy, using Lichess-style win%-drop thresholds.
-- **Explanations in words.** Every flagged move gets a concrete, engine-grounded comment (the
-  better move, its line, and how your move gets punished). No guessing: it's built from the engine
-  sweep.
+- **Local move explanations.** Review tactical ideas, stronger alternatives and engine-checked
+  sacrifice highlights for both sides. Each game rating is an estimate based on move quality.
 - **Interactive board** (chessground): replay each mistake, try your own moves, free-explore down
   any line.
 - **Eval bar + Lichess-style win graph** that orient to the side you're reviewing (black-on-bottom
   when you played black). Click the graph or use ← / → to scrub the whole game.
 - **Move arrows:** gray = the move you played, green = engine best moves (live **multi-PV** with
-  **progressive deepening**, thicker arrow = better move), red = the refutation of a move you try and yellow = threats (toggle **Show threats** or press `t`) to show what the opponent is threatening to play next.
-- **Chess.com auto-sync.** If your Chess.com username is set, your latest games will be fetched
- and analyzed (alternatively you can use the ⟳ Sync button on the Chess.com tab).
+  **progressive deepening**, thicker arrow = better move), red = the refutation of a move you try and yellow = threats (toggle **Threats** or press `t`) to show what the opponent is threatening to play next.
+- **Game library.** Save recent Chess.com and Lichess games and your PGNs. Opening a game keeps the background account sync running.
 - **Insights panel.** Recurring themes and stats aggregated across every analyzed game in a chosen
   period (today / past 7 days / past 30 days / all time). Insights include record, average accuracy, your most common mistake motifs, weakest phase, and most-played openings.
-- **In-browser AI coach (Snowie).** A "why? / what now?" chat powered by headless `claude -p`
-  (your Claude subscription), fed pre-computed engine facts so answers are grounded, not estimated.
+- **In-browser AI coach (Snowie).** Ask about a move or a variation with Stockfish facts supplied to the model.
 - **Cross-game history + coaching profile.** Every reviewed game is saved locally, tagged with
   recurring mistake motifs (hung pieces, missed forks, back-rank, time trouble…), and rolled up
   into a per-player profile. With **"Personalize AI coach with my history"** on (in **⚙ Settings**),
-  Claude can draw on your recurring patterns, but only when they actually bear on the position at hand.
+  the coach can reference recurring patterns when they help explain a position.
 - **Puzzle trainer.** A second mode alongside Analyze: solve tactical puzzles with a faithful
   **Glicko-2** rating, a timed **Storm** rush, a **daily streak**, and a **"train my weaknesses"**
   filter that biases selection toward the motifs you miss most. Unlike a bare puzzle site, the AI
@@ -85,8 +76,7 @@ the terminal and the board are always looking at the same analysis.
   <img src="docs/chess_mcp_architecture.svg" alt="Architecture: Claude Code (terminal) and a browser board both connect into one Python process holding an MCP server, a shared Stockfish engine + session core, and a FastAPI web server; the backend shells out to headless claude -p for in-browser chat." width="660">
 </p>
 
-The browser's "why?" chat is the only part that reaches outside the process: the FastAPI backend
-shells out to headless `claude -p` (your subscription). 
+Stockfish and the rule-based notes run locally. Chat and AI summaries use the selected provider.
 
 ---
 
@@ -150,7 +140,7 @@ panel (☰), which has four tabs:
   profile, and (in the app) auto-loading your latest game on launch.
 - **Chess.com**: Enter any chess.com username to fetch that player's recent games, or press 
   **⟳ Sync new games** to retrieve any new games of your own if your Chess.com username is set.
-- **My games**: your previously-analyzed games, to reopen instantly.
+- **My games**: saved games from all sources, including games waiting for analysis.
 
 Your account/username is set under **⚙ Settings → Your username** (or the Lichess panel's button)
 and saved server-side, so it's the same everywhere. **To quit:** just close the browser tab; the
@@ -219,11 +209,7 @@ that interpreter instead of `uv run python`.
   a custom build.
 - **Internet** is needed for first-time setup only (Python, Stockfish, and the puzzle set). After
   that the board runs fully offline: chessground and chess.js are vendored, with no build step or CDN.
-- **The `claude` CLI + a Claude subscription** power the AI coach and chat, on your existing
-  subscription (no API key, no per-token billing), or use
-  [your own model](#run-the-ai-on-your-own-model-instead-of-claude) instead (local, or any
-  OpenAI-compatible provider). The engine review works
-  without either; only the plain-English explanations need it.
+- **Optional AI** uses Claude Code by default. See [ChatGPT via Codex](#use-your-chatgpt-subscription-codex-cli) or [model settings](#run-the-ai-on-your-own-model-instead-of-claude) for alternatives.
 
 ---
 
@@ -234,27 +220,25 @@ that interpreter instead of `uv run python`.
 The quickest way to review a game. Pass a PGN file and which color you played:
 
 ```bash
-uv run python scripts/run_web.py example_pgns/game1.pgn white
+uv run python scripts/run_web.py docs/examples/opera-game.pgn white
 ```
 
-It analyzes the game (~20 to 45s depending on length), opens your browser to
-`http://127.0.0.1:8765`, and you can:
+The board opens at `http://127.0.0.1:8765`. Try these steps with the sample game.
 
-1. Click a mistake in the sidebar → the board jumps to that position (gray arrow = the move you
-   played) and a written explanation appears.
-2. Drag a piece to try a better move → eval bar + a verdict update; a red arrow shows the
-   refutation if it's bad.
-3. Toggle **Show best move** to see the engine's top move(s) as green arrows that sharpen as the
-   search deepens.
-4. Scrub the whole game with ← / → or by clicking the win graph; **Back** undoes one ply when
-   you're exploring a line.
-5. Ask **"why is this bad?"** or **"what should I do here?"** in the chat panel.
+1. Choose **10.Nxb5** on the move strip. Read the local note and the line if Black accepts the sacrifice.
+2. Select a count in **Report** to cycle through moves with that grade. **Moves** lists both sides.
+3. Try a legal alternative and use **Return to position** to rejoin the game.
+4. Toggle **Best lines** and **Threats**, then use ← / → or the graph to navigate.
+5. Open **AI coach** to ask Snowie a follow-up question with your chosen provider.
 
-The third argument is your color: `white`, `black`, or `auto` (infer from the PGN headers).
+See [how scoring works](docs/review.md), [the move coach and game library](docs/move-coach.md)
+and [the phone layout](docs/screenshots/phone.png).
+
+After the PGN path, use `white`, `black` or `auto` to choose the side to review.
 
 **Browse & reopen past games (the Games panel).** A collapsible third column (toggle with the **☰
 Games** button) lists games you can open in the board. The panel has four tabs: **My games**
-(your previously-analyzed local games), **Lichess**, **Chess.com**, and **Paste PGN**: paste 
+(your saved library), **Lichess**, **Chess.com**, and **Paste PGN**. Paste
 a PGN from anywhere, pick which color you played (or leave it on *auto*), and click **Analyze**. 
 Click any game (or paste PGN data) and the board opens **immediately**; you can step through 
 the moves with ← / → while the engine analysis runs in the background; the eval bar, win graph, 
@@ -297,10 +281,9 @@ cross-game coaching profile, see below), and the puzzle-trainer pair `mcp__chess
 
 ### Snowie: the in-browser AI coach
 
-**Snowie** is the chat panel: it answers position-aware questions using your Claude subscription.
-Each question is handed the **current board** (for *"what should I do here?"*) and the **move in
-question** (for *"why is this bad?"*), each with pre-computed Stockfish facts, so Snowie reasons
-from real lines. Follow-up questions remember the conversation.
+Open **AI coach** for Snowie's position-aware chat. Claude Code remains the default.
+Configure a local model, a hosted API or ChatGPT in **Settings → Engine & AI**.
+The **Coach** note beside each move works independently of these optional services.
 
 ### Run the AI on your own model (instead of Claude)
 
@@ -310,7 +293,7 @@ no Claude account or `claude` CLI at all. Anything exposing an OpenAI-compatible
 ([Ollama](https://ollama.com), LM Studio, llama.cpp, a [LiteLLM](https://github.com/BerriAI/litellm)
 proxy) or is a hosted provider (OpenRouter, Groq, Together, DeepSeek, Mistral, Azure OpenAI, …).
 
-Everything lives in **⚙ Settings → Advanced → Local or custom AI model**:
+Everything lives in **⚙ Settings → Engine & AI → Local or custom model**:
 
 - **Any local server (one click):** start it and load a model (Ollama: `ollama pull
   qwen2.5-coder`), then click **Detect models**, pick a model, and **Save**. Detection understands
@@ -324,7 +307,7 @@ Everything lives in **⚙ Settings → Advanced → Local or custom AI model**:
   If a provider uses some other header, pick it under **Send key as** (or set
   `CHESS_LOCAL_LLM_API_KEY_HEADER` to the literal header name, e.g. `X-Api-Key`).
 
-Clear the **URL** to switch back to Claude. The key is stored in `settings.json` under your data
+Clear the **URL** to use the next enabled provider. The key is stored in `settings.json` under your data
 directory, and is never sent to other devices that open the board over your network.
 
 Quality depends on the model you point at, and the Stockfish analysis stays local either way. The
@@ -338,15 +321,15 @@ One-time setup:
 
 1. Install the Codex CLI (`npm install -g @openai/codex`, or see the link above).
 2. Run `codex login` in a terminal and choose **Sign in with ChatGPT**.
-3. In **⚙ Settings → Engine & AI**, tick **Use my ChatGPT subscription** and **Save**. The line
+3. In **Settings → Engine & AI → ChatGPT subscription**, select **Use my ChatGPT subscription** and **Save**. The line
    under it tells you whether Codex was found and is signed in. Leave **Model** blank to use
    Codex's default, or type one your plan offers.
 
-Each answer shares your plan's Codex usage limits, and every call carries some Codex overhead
-(roughly 15k mostly-cached input tokens), so a short answer takes about 5 to 15 seconds. Codex is
-started with its shell and other tools switched off, read-only, from an empty folder and without
-your own Codex plugins or MCP servers, so a chess question can never make it run anything or change
-anything on your computer. Works on macOS, Windows and Linux.
+When enabled, Codex receives the selected position, the played moves, Stockfish
+evaluations and the flagged mistakes from both sides. The extra review context omits
+raw PGN comments and player names. Puzzle questions stay separate from the open game.
+Codex uses your ChatGPT allowance. On Windows the app also looks for the native desktop
+binary if the terminal and desktop launchers have different paths.
 A custom model URL takes precedence over this option, and this option over a Claude API key.
 
 ### Use an Anthropic API key instead of a Claude subscription
@@ -402,21 +385,26 @@ one clear prompt, and a slim rail.
 
 Everything degrades gracefully: the first puzzle serves instantly from a small vendored offline
 baseline while the full set (~16 MB) downloads in the background; with no engine, only the static
-tactics track shows; with no `claude`/local model, you still solve, just without the written
-explanation. Puzzles are drivable from Claude Code too via the `mcp__chess__next_puzzle` /
+tactics track shows; without an AI provider you can still solve puzzles and review
+the engine lines. Puzzles are drivable from Claude Code too via the `mcp__chess__next_puzzle` /
 `mcp__chess__solve_puzzle` tools, which share the same session as the board.
 
 ---
 
 ## Game history & coaching profile
 
-Every game you review is **saved locally** so the tool can learn your recurring weaknesses over
-time. This is best-effort and fully local: history can never break a review, and nothing leaves
-your machine (the chat is the only outbound call, and your profile is only attached to it when you
-opt in).
+**My games** combines locally saved Chess.com games, Lichess games and PGN imports.
+It sorts by play time and shows the source and analysis state. Linked accounts sync
+on launch and periodically while the board is visible. Use **Sync** to refresh now.
+Searching another username only browses games until you open one.
 
-- **What's saved.** One compact record per reviewed game, in a per-user app-data folder shared by
-  Claude Code and the app. Re-analyzing a game supersedes the old record rather than duplicating it.
+Imports are saved in `library.sqlite3` before Stockfish starts. Completed reviews
+are recorded in the existing history and cache. Pending imports stay out of coaching
+statistics. Back up the entire data folder with the app closed before upgrading.
+
+- **Privacy.** Account sync and some optional features make network requests.
+  Online coaching sends the question and relevant position data to your provider.
+  You can turn off cross-game context in **Settings → Coaching**.
 - **Mistake motifs.** Each flagged mistake is tagged with engine-free heuristics (hung pieces,
   missed forks, back-rank, time trouble, …) that build up your profile.
 - **Game-mode aware.** Games are tagged bullet / blitz / rapid / classical, and the flagging
@@ -426,7 +414,7 @@ opt in).
   `lifetime` view, with an "improving / slipping" trend. Available in the terminal via
   `mcp__chess__get_player_profile`, or fed to the board's chat.
 - **Personalized chat.** The **"Personalize AI coach with my history"** setting (on by default) lets
-  Claude connect the position to your recurring patterns, subtly, only when it sharpens the answer.
+  Snowie refer to recurring patterns when they help explain a position.
 
 ### Who is "you"? (identity & aliases)
 
@@ -460,8 +448,8 @@ never touch them. Set `CHESS_UPDATE_CHECK=0` to turn the check off entirely.
 
 Most people never need to configure anything. The common options live in the in-app **⚙ Settings**
 panel (no file editing): your **username** and other accounts, an optional **Lichess token**, your
-**skill level**, and, under *Advanced*, the **Stockfish path**, a **local AI model**, and the puzzle
-toggles. Saving applies immediately, to both the standalone app and the Claude Code workflow (they
+**skill level**, and puzzle preferences. **Engine & AI** contains the Stockfish path,
+review depth and provider choices. Saving applies immediately, to both the standalone app and the Claude Code workflow (they
 share one `settings.json`).
 
 To use the board from a **phone or tablet**, turn on *Settings → Engine & AI → Allow other devices on
@@ -480,6 +468,8 @@ handful worth knowing:
 | `CHESS_LOCAL_LLM_BASE_URL` / `CHESS_LOCAL_LLM_MODEL` | Run the AI on [your own model](#run-the-ai-on-your-own-model-instead-of-claude) instead of Claude. |
 | `CHESS_LOCAL_LLM_API_KEY` / `CHESS_LOCAL_LLM_API_KEY_HEADER` | API key for a hosted provider, and (rarely needed) which header to send it in. |
 | `CHESS_CODEX=1` / `CHESS_CODEX_MODEL` | Run the AI on [your ChatGPT subscription](#use-your-chatgpt-subscription-codex-cli) through the Codex CLI. |
+| `CHESS_CODEX_PATH` | Optional absolute CLI path if several Codex versions are installed. |
+| `CHESS_SWEEP_DEPTH` | Full-game search depth, default 16. Saved depth settings take priority. |
 | `CHESS_ANTHROPIC_API_KEY` / `CHESS_ANTHROPIC_MODEL` | Run the AI on the Anthropic API with your own key (billed per token) instead of a Claude subscription. |
 | `CHESS_UPDATE_CHECK=0` | Don't check for new releases. |
 | `CHESS_HISTORY=0` / `CHESS_PUZZLES=0` | Turn off game history, or the puzzle trainer. |
@@ -492,13 +482,13 @@ lives in `server/config.py`.
 ## Running the tests
 
 ```bash
-uv sync --extra dev          # pulls in pytest (one time)
-uv run python -m pytest
+uv sync --locked --extra dev
+uv run --locked --extra dev pytest
 ```
 
-The suite is all fast unit/mock tests with no Stockfish, no network, and no `claude` CLI (the
-engine, the Lichess API, and the chat are mocked), so it runs in well under a second and never
-spends Agent-SDK credit. It also runs on every push / PR via GitHub Actions (`.github/workflows/ci.yml`).
+The regular suite uses mocks. To include the historical sacrifice tests, set
+`CHESS_TEST_ENGINE` to an extracted Stockfish 19 executable before running pytest.
+These optional tests use no AI or account credentials.
 
 ---
 
@@ -511,11 +501,11 @@ server/
                      #   history (game records + motifs + coaching profile), lifecycle watchdog,
                      #   puzzles (Glicko-2 rating, shard fetch, mistake puzzles, storm)
   mcp_server.py      # MCP tools; boots the web server in a background thread
-  claude_bridge.py   # headless `claude -p` for the chat + puzzle coach (subscription)
+  claude_bridge.py   # shared chess prompts, chat sessions and provider routing
   web/               # FastAPI app + board/chat/puzzle routes + uvicorn runner
 frontend/            # no-build single page (index.html + main.js + styles.css, vendored chessground)
 scripts/             # run_web.py (standalone board), validation/smoke scripts
-example_pgns/        # sample games (game1.pgn White, game2.pgn Black)
+docs/examples/       # a complete game and four short sacrifice studies
 tests/               # pytest suite
 ```
 
@@ -525,9 +515,7 @@ tests/               # pytest suite
 
 - The web board is **no-build and vendored** (chessground & chess.js ship with it), so once set up
   it renders fully offline; only first-time setup needs the network.
-- In-browser chat requires the `claude` CLI installed and logged in, and draws from your Agent SDK
-  credit; the terminal path is the zero-extra-cost fallback. (Or point it at
-  [your own model](#run-the-ai-on-your-own-model-instead-of-claude) to skip Claude entirely.)
+- In-browser AI features use the selected provider and count toward its usage limits. Check suggested variations against the engine.
 - Engine analysis is fixed-depth and cached for reproducibility, so evals can differ slightly from
   Lichess near classification boundaries. That's expected.
 

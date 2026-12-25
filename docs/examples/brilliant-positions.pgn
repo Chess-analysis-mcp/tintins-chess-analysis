@@ -1,0 +1,47 @@
+[Event "Sacrifice study (excerpt)"]
+[Site "?"]
+[Date "1956.10.17"]
+[Round "?"]
+[White "Donald Byrne"]
+[Black "Bobby Fischer"]
+[Result "*"]
+[FEN "r3r1k1/pp3pbp/1qp3p1/2B5/2BP2b1/Q1n2N2/P4PPP/3R1K1R b - - 3 17"]
+[SetUp "1"]
+
+17... Be6 18. Bxb6 *
+
+[Event "Sacrifice study (excerpt)"]
+[Site "?"]
+[Date "1999.01.20"]
+[Round "?"]
+[White "Garry Kasparov"]
+[Black "Veselin Topalov"]
+[Result "*"]
+[FEN "b2r3r/k4p1p/p2q1np1/NppP4/3p1Q2/P4PPB/1PP4P/1K1RR3 w - - 1 24"]
+[SetUp "1"]
+
+24. Rxd4 cxd4 *
+
+[Event "Sacrifice study (excerpt)"]
+[Site "?"]
+[Date "1858.??.??"]
+[Round "?"]
+[White "Paul Morphy"]
+[Black "Duke and Count"]
+[Result "*"]
+[FEN "rn2kb1r/p3qppp/2p2n2/1p2p1B1/2B1P3/1QN5/PPP2PPP/R3K2R w KQkq - 0 10"]
+[SetUp "1"]
+
+10. Nxb5 cxb5 *
+
+[Event "Sacrifice study (excerpt)"]
+[Site "?"]
+[Date "1852.??.??"]
+[Round "?"]
+[White "Adolf Anderssen"]
+[Black "Jean Dufresne"]
+[Result "*"]
+[FEN "1r2k1r1/pbppnp1p/1b3P2/8/Q7/B1PB1q2/P4PPP/3R2K1 w - - 0 21"]
+[SetUp "1"]
+
+21. Qxd7+ Kxd7 *
