@@ -29,7 +29,8 @@ def game_key(sess: ReviewSession) -> Optional[tuple[str, str]]:
     ucis = analysis_cache._sess_ucis(sess)
     if not ucis:
         return None
-    return (analysis_cache._game_id(ucis), sess.player)
+    from .library import key
+    return (key(sess.pgn), sess.player)
 
 
 def get(sess: ReviewSession) -> dict:

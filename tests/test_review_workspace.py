@@ -91,19 +91,23 @@ def test_cache_misses_after_engine_depth_or_pgn_change(tmp_path, monkeypatch):
     assert analysis_cache.load(pgn, "white") is None
 
 
-def test_sync_recognises_numeric_and_pgn_urls(monkeypatch):
+def test_sync_recognises_numeric_and_pgn_urls(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(config, "CHESSCOM_USERNAME", "MyName")
+    monkeypatch.setattr(config, "HISTORY_ENABLED", True)
     base = "https://www.chess.com/game/live/"
     def game(number, link):
         pgn = f'[Link "{base}{link}"]\n[Black "MyName"]\n\n1. e4 e5 *'
-        return SimpleNamespace(url=base + number, pgn=pgn)
+        return SimpleNamespace(url=base + number, pgn=pgn, to_dict=lambda: {"pgn": pgn})
     games = [game("100", "known/"), game("101", "also-known"), game("102", "new")]
-    monkeypatch.setattr(routes_history, "_known_game_urls", lambda: {base+"known", base+"101"})
+    for link in ("known", "101"):
+        history.append_record({"game_url": base + link, "game_id": link, "reviewed_side": "black"})
     monkeypatch.setattr(routes_history.chesscom, "fetch_user_games", lambda *a, **k: games)
-    start = Mock()
-    monkeypatch.setattr(routes_history.jobs, "start_batch", start)
+    start = Mock(return_value=1)
+    monkeypatch.setattr(routes_history.jobs, "queue_reviews", start)
     body = routes_history.SyncBody(username="myname")
     assert json.loads(routes_history.post_sync_chesscom(body).body)["new_games"] == 1
-    start.assert_called_once_with([games[2].pgn], ["black"], self_handle="myname", platform="chesscom")
-    games.pop()
+    queued = [r for r in start.call_args.args[0] if r["state"] != "reviewed"]
+    assert [(r["pgn"], r["reviewed_side"]) for r in queued] == [(games[2].pgn, "black")]
     assert json.loads(routes_history.post_sync_chesscom(body).body)["new_games"] == 0
-    assert start.call_count == 1
+    assert len(routes_history.library.rows()) == 3

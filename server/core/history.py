@@ -20,6 +20,7 @@ import json
 import os
 import re
 import sys
+import threading
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -33,6 +34,7 @@ from server.core.evaluation import classify_speed
 from server.core.session import ReviewSession
 
 SCHEMA_VERSION = 1
+_write_lock = threading.RLock()
 
 # Static piece values for the "is this piece hanging" heuristic (king effectively infinite).
 _PIECE_VALUE = {
@@ -809,6 +811,7 @@ def load_records(
 
     Optionally filtered to one `player_id`. Bad/blank lines are skipped, not fatal.
     """
+    from .library import link_key, key as library_key
     path = _history_path(data_dir)
     latest: dict[tuple, dict] = {}
     try:
@@ -821,7 +824,12 @@ def load_records(
                     rec = json.loads(line)
                 except json.JSONDecodeError:
                     continue
-                key = (rec.get("game_id"), rec.get("reviewed_side"))
+                # Short games often share a move sequence. Keep distinct games
+                # apart while retaining legacy IDs used by the puzzle scheduler.
+                identity = link_key(rec.get("game_url"))
+                if not identity and rec.get("pgn"):
+                    identity = library_key(rec["pgn"])
+                key = (identity or rec.get("game_id"), rec.get("reviewed_side"))
                 prev = latest.get(key)
                 if prev is None or rec.get("analyzed_at", "") >= prev.get("analyzed_at", ""):
                     latest[key] = rec
@@ -836,8 +844,11 @@ def load_records(
 
 def has_record(sess: ReviewSession, data_dir: Optional[str] = None) -> bool:
     """Is this game+side already in history? (A cached analysis can outlive its history line.)"""
-    key = (_game_id(sess), sess.player)
-    return any((r.get("game_id"), r.get("reviewed_side")) == key for r in load_records(data_dir=data_dir))
+    from .library import key
+    identity = key(sess.pgn)
+    return any(r.get("reviewed_side") == sess.player and (
+        key(r["pgn"]) == identity if r.get("pgn") else r.get("game_id") == _game_id(sess)
+    ) for r in load_records(data_dir=data_dir))
 
 
 def list_players(data_dir: Optional[str] = None) -> list[str]:
@@ -940,6 +951,7 @@ def history_rows(player_id: Optional[str] = None, data_dir: Optional[str] = None
                 "black": r.get("black"),
                 "player_result": r.get("player_result"),
                 "accuracy": r.get("accuracy"),
+                "sweep_depth": r.get("sweep_depth"),
                 "speed": r.get("speed") or "unknown",
                 "opening": r.get("opening") or r.get("eco"),
                 "date": r.get("date"),
@@ -1124,10 +1136,11 @@ def write_profile(player_id: str, data_dir: Optional[str] = None) -> dict:
 # --------------------------------------------------------------------------------------
 def record_game(sess: ReviewSession, data_dir: Optional[str] = None) -> dict:
     """Append the game to history and refresh the player's profile cache. Returns the record."""
-    record = build_game_record(sess, data_dir)
-    append_record(record, data_dir)
-    write_profile(record["player_id"], data_dir)
-    return record
+    with _write_lock:
+        record = build_game_record(sess, data_dir)
+        append_record(record, data_dir)
+        write_profile(record["player_id"], data_dir)
+        return record
 
 
 def get_my_profile(data_dir: Optional[str] = None) -> dict:
