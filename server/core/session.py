@@ -61,6 +61,7 @@ class ReviewSession(BaseModel):
     performance: dict[str, int | None] = Field(default_factory=dict)
     decisions: dict[str, int] = Field(default_factory=dict)
     engine_name: Optional[str] = None
+    annotation_version: int = 0
     all_moves: list[MoveReview] = Field(default_factory=list)  # every move by `player`
     mistakes: list[MoveReview] = Field(default_factory=list)  # inaccuracy/mistake/blunder
     current_index: int = 0  # index into `mistakes`

@@ -822,7 +822,7 @@ def _time_note(m, avg_spent: float | None) -> str:
 
 
 # A move the player got "right enough" not to lose ground.
-_GOOD_CLASS = {"best", "good"}
+_GOOD_CLASS = {"best", "good", "brilliant"}
 # The errors that actually cost games (inaccuracies are tolerated by the "clean" detectors below).
 _SERIOUS_CLASS = {"mistake", "blunder"}
 
@@ -1079,7 +1079,7 @@ def _move_verdict(fen_before: str, uci: str, correct: bool) -> str:
             ref = mv.get("refutation_line_san") or []
             base = f"{san} (you played this): WRONG, win% {wb} -> {wa}"
             cls = mv.get("classification")
-            if cls and cls not in ("best", "good"):
+            if cls and cls not in ("best", "good", "brilliant"):
                 base += f" ({cls})"
             if ref:
                 base += f"; refuted by {' '.join(ref[:4])}"

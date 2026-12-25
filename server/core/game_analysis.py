@@ -355,6 +355,8 @@ def analyze_game(
         thresholds=list(thresholds),
         sweep_depth=depth,
     )
+    from .move_coach import annotate
+    annotate(session)
     return session
 
 
@@ -415,6 +417,8 @@ def _build_timeline(
                     "mistake_index": mistake_index_by_ply.get(ply),
                 }
             )
+        else:
+            node["line"] = _pv_to_san(board, pos_evals[k].best_pv_uci, max_plies=8)
         nodes.append(node)
     return nodes
 

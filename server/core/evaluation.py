@@ -8,7 +8,7 @@ from __future__ import annotations
 import math
 from typing import Literal
 
-Classification = Literal["best", "good", "inaccuracy", "mistake", "blunder"]
+Classification = Literal["brilliant", "best", "good", "inaccuracy", "mistake", "blunder"]
 
 # Lichess sigmoid constant for cp -> win%.
 _WIN_K = 0.00368208
