@@ -84,6 +84,22 @@ def _check_claude() -> bool:
     return True  # optional: never fails the overall check
 
 
+def _coach_status(claude_path: str | None) -> dict:
+    """Report the selected coach without exposing credentials or full server URLs."""
+    if _local_llm_enabled():
+        return {"ok": True, "detail": "Custom model selected"}
+    if config.CODEX_ENABLED:
+        auth = codex_cli.login_status()
+        if auth["logged_in"]:
+            return {"ok": True, "detail": "Codex connected with ChatGPT"}
+        hint = "Sign in with codex login." if auth["installed"] else "Install the Codex CLI."
+        return {"ok": False, "detail": "Codex unavailable", "hint": hint}
+    if (config.ANTHROPIC_API_KEY or "").strip():
+        return {"ok": True, "detail": "Anthropic API selected"}
+    return {"ok": bool(claude_path), "detail": "Claude Code",
+            "hint": "Install Claude Code or choose a provider in Settings → Engine & AI."}
+
+
 def status() -> dict:
     """Structured self-check for the web UI (``GET /api/doctor``).
 
@@ -100,6 +116,7 @@ def status() -> dict:
     byo = _byo_ai()
     byo_on = bool(byo)
     return {
+        "coach": {**_coach_status(claude_path), "optional": True},
         "python": {
             "ok": (v.major, v.minor) >= (3, 11),
             "detail": f"{v.major}.{v.minor}.{v.micro}",

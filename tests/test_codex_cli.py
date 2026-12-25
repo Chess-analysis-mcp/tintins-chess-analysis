@@ -393,6 +393,44 @@ def test_ask_routes_to_codex(codex, no_claude, monkeypatch):
     assert "what now?" in codex.last["input"]
 
 
+def test_codex_uses_review_facts_without_raw_pgn(codex, no_claude):
+    from server.core.session import ReviewSession
+
+    review = ReviewSession(
+        pgn="do not forward this PGN comment", player="white", engine_name="Stockfish", sweep_depth=16,
+        timeline=[{"node": 0, "fen": _FEN, "color": "white", "move_number": 1, "move_san": "f3",
+                   "classification": "mistake", "best_san": "e4", "win_loss": 11.2}],
+    )
+    claude_bridge.ask("What was my first mistake?", fen=_FEN, review=review)
+    prompt = codex.last["input"]
+    assert all(fact in prompt for fact in ("1.f3", "mistake", "e4", "11.2", "depth 16", "after 0 plies"))
+    assert review.pgn not in prompt
+
+
+def test_windows_native_binary_precedes_old_npm_shim(monkeypatch):
+    monkeypatch.delenv("CHESS_CODEX_PATH", raising=False)
+    monkeypatch.setattr(codex_cli.sys, "platform", "win32")
+    monkeypatch.setattr(codex_cli.shutil, "which", lambda n: None if n == "codex.exe" else "codex.cmd")
+    monkeypatch.setattr(codex_cli, "_desktop_binary", lambda: "desktop/codex.exe")
+    assert codex_cli.find_binary() == "desktop/codex.exe"
+
+
+def test_explicit_codex_binary_path(monkeypatch, tmp_path):
+    path = tmp_path / "custom-cli"
+    path.touch()
+    monkeypatch.setenv("CHESS_CODEX_PATH", str(path))
+    assert codex_cli.find_binary() == str(path)
+
+
+def test_coach_status_follows_selected_provider(monkeypatch, codex):
+    assert doctor.status()["coach"]["ok"]
+    codex.status = (1, "Not signed in")
+    assert not doctor.status()["coach"]["ok"]
+    monkeypatch.setattr(config, "LOCAL_LLM_BASE_URL", "http://localhost:1234/v1")
+    monkeypatch.setattr(config, "LOCAL_LLM_MODEL", "test-model")
+    assert doctor.status()["coach"]["detail"] == "Custom model selected"
+
+
 def test_coach_routes_to_codex(codex, no_claude, monkeypatch):
     monkeypatch.setattr(claude_bridge, "_game_facts", lambda sess: "FACTS")
     assert claude_bridge.coach_summary_ai(object()) == "Nf3 keeps the pawn."

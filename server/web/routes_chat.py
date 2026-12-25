@@ -17,6 +17,7 @@ router = APIRouter()
 
 
 class ChatBody(BaseModel):
+    puzzle: bool = False
     question: str
     fen: str | None = None  # the board the user is viewing
     last_move: str | None = None  # the move in question
@@ -31,10 +32,10 @@ class CoachBody(BaseModel):
 
 @router.post("/chat")
 def chat(body: ChatBody) -> JSONResponse:
-    """Answer a position-aware 'why?' / 'what now?' question on the user's Claude subscription."""
+    """Answer a question about the current position through the selected coach."""
     if not body.question.strip():
         return JSONResponse({"error": "Empty question."}, status_code=400)
-    sess = session_mod.get_session()
+    sess = None if body.puzzle else session_mod.get_session()
     # If the frontend didn't carry a session id (e.g. just switched back to this game), thread
     # onto the one we stored for it so the conversation stays continuous.
     session_id = body.session_id
@@ -47,7 +48,8 @@ def chat(body: ChatBody) -> JSONResponse:
             last_move=body.last_move,
             move_fen=body.move_fen,
             session_id=session_id,
-            use_profile=body.use_profile,
+            use_profile=body.use_profile and config.PERSONALIZE_HISTORY,
+            review=sess,
         )
     except claude_bridge.ChatError as exc:
         return JSONResponse({"error": str(exc)}, status_code=503)
