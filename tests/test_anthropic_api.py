@@ -245,7 +245,6 @@ def test_backend_selection_precedence(monkeypatch):
 
 def test_ask_routes_to_anthropic_and_never_spawns_claude(sdk, monkeypatch):
     monkeypatch.setattr(ai_coach, "_engine_facts", lambda *a, **k: None)
-    monkeypatch.setattr(ai_coach, "_speed_context", lambda: None)
     monkeypatch.setattr(ai_coach, "_profile_facts", lambda: None)
 
     def boom(*a, **k):
@@ -270,7 +269,6 @@ def test_coach_routes_to_anthropic(sdk, monkeypatch):
 
 def test_anthropic_error_becomes_chat_error(sdk, monkeypatch):
     monkeypatch.setattr(ai_coach, "_engine_facts", lambda *a, **k: None)
-    monkeypatch.setattr(ai_coach, "_speed_context", lambda: None)
     monkeypatch.setattr(ai_coach, "_profile_facts", lambda: None)
     sdk["response"] = _FakeErrors.AuthenticationError()
     with pytest.raises(ai.ChatError, match="rejected that API key"):

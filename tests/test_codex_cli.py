@@ -383,7 +383,6 @@ def no_claude(monkeypatch):
 
     monkeypatch.setattr(claude_cli.subprocess, "run", boom)
     monkeypatch.setattr(ai_coach, "_engine_facts", lambda *a, **k: None)
-    monkeypatch.setattr(ai_coach, "_speed_context", lambda: None)
     monkeypatch.setattr(ai_coach, "_profile_facts", lambda: None)
 
 
@@ -555,7 +554,6 @@ def test_switching_from_codex_to_claude_starts_a_fresh_conversation(codex, monke
     """Regression: the board's stored Codex thread id was handed to `claude --resume` and failed."""
     monkeypatch.setattr(ai, "_SESSION_OWNERS", {})
     monkeypatch.setattr(ai_coach, "_engine_facts", lambda *a, **k: None)
-    monkeypatch.setattr(ai_coach, "_speed_context", lambda: None)
     thread = ai_coach.ask("q1", fen=_FEN)["session_id"]
     assert thread == "thread-1"
 
@@ -578,7 +576,6 @@ def test_unknown_session_id_still_resumes_claude(monkeypatch):
     for name, value in [("LOCAL_LLM_BASE_URL", ""), ("CODEX_ENABLED", False), ("ANTHROPIC_API_KEY", "")]:
         monkeypatch.setattr(config, name, value, raising=False)
     monkeypatch.setattr(ai_coach, "_engine_facts", lambda *a, **k: None)
-    monkeypatch.setattr(ai_coach, "_speed_context", lambda: None)
     run, seen = _claude_ok("old-session")
     monkeypatch.setattr(claude_cli.shutil, "which", lambda name: "/usr/bin/claude")
     monkeypatch.setattr(claude_cli.subprocess, "run", run)
@@ -589,6 +586,5 @@ def test_unknown_session_id_still_resumes_claude(monkeypatch):
 def test_switching_from_claude_to_codex_starts_a_fresh_thread(codex, monkeypatch):
     monkeypatch.setattr(ai, "_SESSION_OWNERS", {"claude-session": claude_cli})
     monkeypatch.setattr(ai_coach, "_engine_facts", lambda *a, **k: None)
-    monkeypatch.setattr(ai_coach, "_speed_context", lambda: None)
     ai_coach.ask("q", fen=_FEN, session_id="claude-session")
     assert "resume" not in codex.last["cmd"]

@@ -2,6 +2,8 @@
 
 The server's replies are held back in the page, so each test decides exactly when a late one arrives.
 """
+import re
+
 import pytest
 
 pytest.importorskip("playwright", reason="needs Playwright (pip install playwright)")
@@ -147,6 +149,34 @@ def test_the_last_of_two_uploads_is_shown(board):
     last.arrive()
     board.review_ready(mistakes=2)
     shows_rival(board, 0)
+
+
+@pytest.mark.parametrize("reply", ["during the review", "after it", "an error"])
+def test_a_question_during_a_review(board, outside, reply):
+    board.open_saved("Mater", mistakes=1)
+    board.panel("AI coach")
+    ask(board, "About the first game?")
+    answer = "Develop your pieces first."
+    with board.app.engine_on_hold():
+        board.paste(small_games(1)[0])
+        expect(board.page.locator("#engine-depth")).to_have_text("Analyzing…")
+        if reply == "after it":
+            outside.ai_awake.clear()
+        if reply == "an error":
+            board.expect_error("/api/chat")
+            outside.ai_status, answer = 500, re.compile("HTTP 500")
+        board.page.get_by_label("Ask your coach").fill("About the new game?")
+        board.button("Send", exact=True).click()
+        expect(messages(board).last).to_have_text("Checking the position…" if reply == "after it" else answer)
+    board.review_ready()
+    board.page.wait_for_timeout(300)  # for the conversation the server remembers
+    outside.ai_awake.set()
+    expect(messages(board)).to_have_text(["About the new game?", answer])
+    board.open_saved("Mater", mistakes=1)
+    expect(messages(board)).to_have_text(["About the first game?", "Develop your pieces first."])
+    if reply != "an error":
+        board.open_saved("Opponent1", mistakes=0)
+        expect(messages(board)).to_have_text(["About the new game?", answer])
 
 
 def test_opening_a_game_while_the_latest_one_is_looked_up(open_board, outside):

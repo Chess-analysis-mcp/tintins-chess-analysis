@@ -2,17 +2,19 @@
 import { getJson, postJson } from "./api.js";
 import { chess } from "./board.js";
 import { coachAiAuto, personalizeHistory, settingsLoaded } from "./preferences.js";
-import { moveInQuestion, reviewStatus } from "./review-screen.js";
+import { game, moveInQuestion, reviewStatus } from "./review-screen.js";
 import { $, addMessage, renderMarkdown } from "./util.js";
 
 let gameGen = 0; // goes up with every game, so that late answers about the previous one are dropped
 let chatSession = null; // the AI's id for the conversation, which follow-up questions continue
+let unanswered = []; // the lines of a question the server doesn't remember: it is waiting, or failed
 let quickExpanded = false; // the quick summary was opened next to the AI's
 
 // Another game is being opened: forget everything about the previous one.
 export function clearCoach() {
   gameGen++;
   chatSession = null;
+  unanswered = [];
   $("chat-messages").innerHTML = "";
   $("coach").textContent = "";
   $("coach-ai-btn").hidden = true;
@@ -93,6 +95,7 @@ async function restoreChat() {
   if (!history || gen !== gameGen) return;
   $("chat-messages").innerHTML = "";
   for (const m of history.messages) addMessage($("chat-messages"), m.role === "bot" ? "bot" : "user", m.text);
+  $("chat-messages").append(...unanswered); // asked during the review
   chatSession = history.session_id;
 }
 
@@ -100,14 +103,18 @@ async function ask(event) {
   event.preventDefault();
   const input = $("chat-input");
   const gen = gameGen;
-  const about = { fen: chess.fen(), last_move: moveInQuestion.san, move_fen: moveInQuestion.fen };
+  const about = {
+    pgn: game?.pgn, player: game?.player,
+    fen: chess.fen(), last_move: moveInQuestion.san, move_fen: moveInQuestion.fen,
+  };
   const question = input.value.trim() || (about.last_move
     ? `Why is ${about.last_move} bad here?`
     : "What's the best move in this position, and why?");
   input.value = "";
   $("chat-send").disabled = true;
-  addMessage($("chat-messages"), "user", question);
+  const line = addMessage($("chat-messages"), "user", question);
   const pending = addMessage($("chat-messages"), "bot pending", "Checking the position…");
+  unanswered = [line, pending];
   await settingsLoaded;
   const res = await postJson("/api/chat", {
     question, ...about, session_id: chatSession, use_profile: personalizeHistory,
@@ -115,8 +122,8 @@ async function ask(event) {
   pending.remove();
   $("chat-send").disabled = false;
   if (gen !== gameGen) return;
-  if (res.error) addMessage($("chat-messages"), "bot err", res.error);
-  else addMessage($("chat-messages"), "bot", res.answer || "(no answer)");
+  unanswered = res.error ? [line, addMessage($("chat-messages"), "bot err", res.error)] : [];
+  if (!res.error) addMessage($("chat-messages"), "bot", res.answer || "(no answer)");
   chatSession = res.session_id || chatSession;
   if (document.activeElement === document.body) input.focus();
 }

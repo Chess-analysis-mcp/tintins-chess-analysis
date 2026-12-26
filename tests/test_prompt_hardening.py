@@ -95,7 +95,6 @@ def test_chat_call_denies_builtin_tools_but_keeps_chess_allowlist(monkeypatch, n
     monkeypatch.setattr(claude_cli.subprocess, "run", _fake_run(captured))
     monkeypatch.setattr(cb, "_engine_facts", lambda *a, **k: None)
     monkeypatch.setattr(cb, "_profile_facts", lambda: None)
-    monkeypatch.setattr(cb, "_speed_context", lambda: None)
     cb.ask("why is this good?", fen="8/8/8/8/8/8/8/K6k w - - 0 1")
     cmd = captured[0]
     _denied(cmd)

@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from server import ai_coach, config, mcp_server
-from server.core import brilliance, engine, identity
+from server.core import brilliance, chat_store, engine, identity
 from server.core import session as session_mod
 from server.web import routes_history
 from server.web.app import create_app
@@ -397,3 +397,42 @@ def test_requests_that_arrive_in_the_wrong_order(board, stockfish):
     assert on_screen(board)["pgn"] == C
     open_game(board, A)
     assert on_screen(board)["pgn"].strip() == A
+
+
+# --- questions to the coach ----------------------------------------------------------------
+def test_a_question_during_a_review_belongs_to_that_game(board, stockfish, monkeypatch):
+    prompts, sessions = [], []
+
+    def answer(prompt, session_id=None, **_):
+        prompts.append(prompt)
+        sessions.append(session_id)
+        return {"answer": "ANSWER", "session_id": f"conversation {len(prompts)}"}
+    monkeypatch.setattr(ai_coach.ai, "chat", answer)
+    chat_store.clear()
+
+    def ask(question, pgn, player="auto"):
+        body = {"question": question, "pgn": pgn, "player": player}
+        assert board.post("/api/chat", json=body).json()["answer"] == "ANSWER"
+
+    def conversation():
+        return [m["text"] for m in board.get("/api/chat-history").json()["messages"][::2]]
+
+    blitz = B.replace("[Site", '[TimeControl "180+0"]\n[Site')
+    open_game(board, blitz)
+    ask("About B", blitz, "white")
+    assert "This is a blitz game" in prompts[-1]
+    stockfish.hold = True
+    open_game(board, A, wait=False)
+    assert stockfish.reached.wait(10)
+    ask("About A", A)
+    assert sessions == [None, None] and "blitz" not in prompts[-1]
+    ask("More about A", A)
+    assert sessions[-1] == "conversation 2"
+    assert conversation() == ["About B"]
+    stockfish.release.set()
+    all_done(board)
+    assert conversation() == ["About A", "More about A"]
+    open_game(board, blitz)
+    assert conversation() == ["About B"]
+    board.post("/api/chat", json={"question": "About a puzzle"})
+    assert conversation() == ["About B"] and "blitz" not in prompts[-1]

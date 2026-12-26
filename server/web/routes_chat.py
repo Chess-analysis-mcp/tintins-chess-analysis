@@ -15,8 +15,9 @@ router = APIRouter()
 
 
 class ChatBody(BaseModel):
-    puzzle: bool = False
     question: str
+    pgn: str | None = None  # the open game, if the question is about one
+    player: str = "auto"  # the side it is reviewed from
     fen: str | None = None  # the board the user is viewing
     last_move: str | None = None  # the move in question
     move_fen: str | None = None  # the position that move was played from
@@ -33,12 +34,15 @@ def chat(body: ChatBody) -> JSONResponse:
     """Answer a question about the current position through the selected coach."""
     if not body.question.strip():
         return JSONResponse({"error": "Empty question."}, status_code=400)
-    sess = None if body.puzzle else session_mod.get_session()
+    game = chat_store.game_key(body.pgn, body.player) if body.pgn else None
+    # Until the game has been reviewed, the session is still the previous one.
+    sess = session_mod.get_session()
+    review = sess if sess and game == chat_store.game_key(sess.pgn, sess.player) else None
     # If the frontend didn't carry a session id (e.g. just switched back to this game), thread
     # onto the one we stored for it so the conversation stays continuous.
     session_id = body.session_id
-    if sess is not None and not session_id:
-        session_id = chat_store.get(sess).get("session_id")
+    if game and not session_id:
+        session_id = chat_store.get(game).get("session_id")
     try:
         res = ai_coach.ask(
             body.question,
@@ -47,14 +51,14 @@ def chat(body: ChatBody) -> JSONResponse:
             move_fen=body.move_fen,
             session_id=session_id,
             use_profile=body.use_profile and config.PERSONALIZE_HISTORY,
-            review=sess,
+            review=review,
         )
     except ai.ChatError as exc:
         return JSONResponse({"error": str(exc)}, status_code=503)
     # Remember the exchange in-memory for this game so switching games and back restores it
     # (cleared when the app closes — never written to disk).
-    if sess is not None:
-        chat_store.record(sess, body.question, res.get("answer", ""), res.get("session_id"))
+    if game:
+        chat_store.record(game, body.question, res.get("answer", ""), res.get("session_id"))
     return JSONResponse(res)
 
 
@@ -64,7 +68,7 @@ def chat_history() -> JSONResponse:
     sess = session_mod.get_session()
     if sess is None:
         return JSONResponse({"messages": [], "session_id": None})
-    return JSONResponse(chat_store.get(sess))
+    return JSONResponse(chat_store.get(chat_store.game_key(sess.pgn, sess.player)))
 
 
 @router.post("/chat-reset")

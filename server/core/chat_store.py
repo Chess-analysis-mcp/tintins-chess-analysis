@@ -13,29 +13,20 @@ from __future__ import annotations
 import threading
 from typing import Optional
 
-from server.core import game_info
-from server.core.session import ReviewSession
+from server.core import game_info, identity, multipgn
 
 # {(game_id, side): {"messages": [{"role": "user"|"bot", "text": str}], "session_id": str|None}}
 _STORE: dict[tuple[str, str], dict] = {}
 _LOCK = threading.Lock()
 
 
-def game_key(sess: ReviewSession) -> Optional[tuple[str, str]]:
-    """The (game_id, side) key for a session, or None if it has no moves to key on.
-
-    Reuses the analysis-cache id derivation so the chat key matches the game's cache/history id.
-    """
-    if not sess.move_ucis:
-        return None
-    return (game_info.key(sess.pgn), sess.player)
+def game_key(pgn: str, player: str) -> tuple[str, str]:
+    """The (game_id, side) key of a game, whether it has been reviewed yet or not."""
+    return (game_info.key(pgn), identity.resolve_player(multipgn.headers_of(pgn), player))
 
 
-def get(sess: ReviewSession) -> dict:
+def get(key: tuple[str, str]) -> dict:
     """Return ``{"messages": [...], "session_id": ...}`` for this game (empty if none yet)."""
-    key = game_key(sess)
-    if key is None:
-        return {"messages": [], "session_id": None}
     with _LOCK:
         entry = _STORE.get(key)
         if entry is None:
@@ -44,13 +35,8 @@ def get(sess: ReviewSession) -> dict:
         return {"messages": list(entry["messages"]), "session_id": entry.get("session_id")}
 
 
-def record(
-    sess: ReviewSession, question: str, answer: str, session_id: Optional[str]
-) -> None:
+def record(key: tuple[str, str], question: str, answer: str, session_id: Optional[str]) -> None:
     """Append one Q/A exchange for this game and remember the latest Claude session id."""
-    key = game_key(sess)
-    if key is None:
-        return
     with _LOCK:
         entry = _STORE.setdefault(key, {"messages": [], "session_id": None})
         entry["messages"].append({"role": "user", "text": question})

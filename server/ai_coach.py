@@ -279,16 +279,11 @@ def _profile_facts() -> str | None:
         return None
 
 
-def _speed_context() -> str | None:
-    """One line on the current game's mode, so Claude judges mistakes by mode-appropriate standards."""
-    try:
-        sess = session_mod.get_session()
-    except Exception:
+def _speed_context(sess: session_mod.ReviewSession) -> str | None:
+    """One line on the game's mode, so the AI judges mistakes by mode-appropriate standards."""
+    if not sess.speed or sess.speed == "unknown":
         return None
-    speed = getattr(sess, "speed", None) if sess is not None else None
-    if not speed or speed == "unknown":
-        return None
-    speed = _clean_text(speed, 20)
+    speed = _clean_text(sess.speed, 20)
     tc = _clean_text(sess.headers.get("TimeControl") or "", 20)
     tc_str = f" (time control {tc})" if tc and tc not in ("-", "?") else ""
     return (
@@ -1257,6 +1252,8 @@ def ask(
     `use_profile` opts the question into personalised coaching: the current player's cross-game
     history profile is injected into the prompt. Off by the caller to save tokens.
 
+    `review` is the review of the game the question is about, once there is one.
+
     Raises ai.ChatError (with a friendly message) on any failure.
     """
     # The move is "at the current board" when it has no separate origin position (timeline node).
@@ -1266,7 +1263,7 @@ def ask(
         _engine_facts(move_fen, last_move) if (last_move and not move_at_current and move_fen) else None
     )
     profile_facts = _profile_facts() if use_profile else None
-    speed_context = _speed_context()
+    speed_context = _speed_context(review) if review else None
     # The decoded board (piece list always; ASCII only for local models) is added inside
     # _compose_prompt via _decoded_board_block, which reads local_llm.is_enabled() itself.
     prompt = _compose_prompt(

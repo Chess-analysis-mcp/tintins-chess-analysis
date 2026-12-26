@@ -19,7 +19,7 @@ from contextlib import contextmanager
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Thread
+from threading import Event, Thread
 from urllib.parse import parse_qs, urlsplit
 
 import chess
@@ -131,6 +131,7 @@ class Outside:
                     outside.strays.append(self.path)
                     return self.reply(502)
                 outside.ai_prompts.append(json.loads(body)["messages"])
+                outside.ai_awake.wait(30)
                 if outside.ai_status != 200:
                     return self.reply(outside.ai_status, "out of order")
                 self.reply(200, {"choices": [{"message": {"content": outside.ai_reply}}]})
@@ -144,6 +145,8 @@ class Outside:
         self.lichess, self.chesscom = {"tester": []}, {}  # username (lower case) -> list of PGNs, newest first
         self.online = True
         self.ai_reply, self.ai_status, self.ai_prompts = "**Develop** your pieces first.", 200, []
+        self.ai_awake = Event()  # clear it and the AI keeps the question waiting until it is set
+        self.ai_awake.set()
 
     def close(self):
         self.server.shutdown()

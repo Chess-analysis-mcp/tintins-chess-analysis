@@ -297,7 +297,6 @@ def test_ask_routes_to_local_and_never_spawns_claude(local_on, monkeypatch):
     """With a local URL set, ask() uses the local client and does NOT shell out to `claude`."""
     # Keep the engine/session/profile out of it — we're only testing routing.
     monkeypatch.setattr(ai_coach, "_engine_facts", lambda *a, **k: None)
-    monkeypatch.setattr(ai_coach, "_speed_context", lambda: None)
     monkeypatch.setattr(ai_coach, "_profile_facts", lambda: None)
 
     def boom(*a, **k):  # subprocess must never be called on the local path
@@ -329,7 +328,6 @@ def test_coach_routes_to_local(local_on, monkeypatch):
 
 def test_local_error_becomes_chat_error(local_on, monkeypatch):
     monkeypatch.setattr(ai_coach, "_engine_facts", lambda *a, **k: None)
-    monkeypatch.setattr(ai_coach, "_speed_context", lambda: None)
     monkeypatch.setattr(ai_coach, "_profile_facts", lambda: None)
 
     def raise_local(*a, **k):
