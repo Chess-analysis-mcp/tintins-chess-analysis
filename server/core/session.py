@@ -34,7 +34,8 @@ class MoveReview(BaseModel):
     best_line_uci: list[str] = Field(default_factory=list)
     best_line_san: list[str] = Field(default_factory=list)
     accuracy: float
-    comment: str = ""  # engine-grounded prose explanation (mistakes only); no LLM/extra engine cost
+    comment: str = ""  # engine facts (mistakes only): win chances, better move and lines
+    explanation: str = ""  # plain-English sentence for people; the board shows it, the AI doesn't use it
     # Clock context (seconds), parsed from PGN [%clk] when present — both None if the PGN has no
     # clocks. clock_after = my remaining time after this move; opp_clock = opponent's remaining
     # at their previous move. Powers the time-trouble motif.
@@ -113,6 +114,19 @@ def resolve_opening(sess: ReviewSession) -> str:
     return classified or (sess.headers.get("ECO") or "").strip()
 
 
+def user_side(sess: ReviewSession) -> Optional[str]:
+    """Which colour the user played, from their saved handles. None if they aren't in this game."""
+    try:
+        from server.core import history
+
+        is_me = history._me_matcher()[0]
+        platform = history._platform_from_headers(sess.headers)
+        sides = [s for s in ("white", "black") if is_me(sess.headers.get(s.capitalize(), ""), platform)]
+    except Exception:  # identity lookup must never break a review
+        return None
+    return sess.player if sess.player in sides else (sides[0] if sides else None)
+
+
 def summarize_session(sess: ReviewSession) -> dict:
     """Compact, JSON-friendly summary of a session.
 
@@ -144,6 +158,7 @@ def summarize_session(sess: ReviewSession) -> dict:
             "fen_before": m.fen_before,
             "move_uci": m.move_uci,
             "comment": m.comment,
+            "explanation": m.explanation,
             "node_index": m.ply - 1,  # the timeline node whose outgoing move is this mistake
         }
         for i, m in enumerate(sess.mistakes)
@@ -160,6 +175,7 @@ def summarize_session(sess: ReviewSession) -> dict:
     return {
         "result": sess.result,
         "player": sess.player,
+        "user_side": user_side(sess),
         "white": sess.headers.get("White", "?"),
         "black": sess.headers.get("Black", "?"),
         "player_ratings": {"white": sess.headers.get("WhiteElo"), "black": sess.headers.get("BlackElo")},
@@ -168,7 +184,7 @@ def summarize_session(sess: ReviewSession) -> dict:
         "time_control": sess.headers.get("TimeControl") or None,
         "accuracy_white": sess.accuracy_white,
         "accuracy_black": sess.accuracy_black,
-        "performance": sess.performance,
+        "performance": sess.performance if config.SHOW_GAME_RATING else {},
         "phase_accuracy": phases,
         "decisions": sess.decisions,
         "engine_name": sess.engine_name,

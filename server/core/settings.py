@@ -34,6 +34,7 @@ KEYS = (
     "sweep_depth",
     "coach_ai_auto",
     "coach_ai_persist",
+    "show_game_rating",
     "personalize_history",
     "puzzle_animations",
     "puzzle_auto_advance",
@@ -162,6 +163,8 @@ def apply(settings: dict) -> None:
         config.COACH_AI_AUTO = bool(settings["coach_ai_auto"])
     if "coach_ai_persist" in settings:
         config.COACH_AI_PERSIST = bool(settings["coach_ai_persist"])
+    if "show_game_rating" in settings:
+        config.SHOW_GAME_RATING = bool(settings["show_game_rating"])
     if "personalize_history" in settings:
         config.PERSONALIZE_HISTORY = bool(settings["personalize_history"])
     if "puzzle_animations" in settings:
@@ -225,6 +228,7 @@ def effective() -> dict:
         "sweep_depth": config.SWEEP_DEPTH,
         "coach_ai_auto": config.COACH_AI_AUTO,
         "coach_ai_persist": config.COACH_AI_PERSIST,
+        "show_game_rating": config.SHOW_GAME_RATING,
         "personalize_history": config.PERSONALIZE_HISTORY,
         "puzzle_animations": config.PUZZLE_ANIMATIONS,
         "puzzle_auto_advance": config.PUZZLE_AUTO_ADVANCE,

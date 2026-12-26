@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import chess
 import chess.engine
+import chess.pgn
 
 from . import brilliance
 from .brilliance import VALUES, captured, exchange
@@ -53,8 +54,13 @@ def _safe_line(board, san_moves):
 
 
 def _material_event(line, color, initial=0):
-    """Find a concrete net gain still present after the next recapture."""
+    """Find a net gain still present after the next recapture: (index, san, victim, gain).
+
+    `victim` names the captured piece only when the gain really is about that piece. After a
+    trade or a longer exchange it is None, and only the overall gain (in pawns) is known.
+    """
     net = initial
+    unnamed = None
     for i, (pos, move, san) in enumerate(line[:6]):
         value = captured(pos, move)
         net += value if pos.turn == color else -value
@@ -62,12 +68,37 @@ def _material_event(line, color, initial=0):
                 or move.promotion):
             continue
         after = _position_after(pos, move)
-        if exchange(after, move.to_square) >= net:
+        lost = exchange(after, move.to_square)
+        if i + 1 < len(line):
+            lost = max(lost, captured(after, line[i + 1][1]))
+        gain = min(net - lost, _kept(line, i + 1, color, net))
+        if gain < 1:
             continue
-        if i + 1 < len(line) and captured(after, line[i + 1][1]) >= net:
-            continue
-        return i, san, _piece(pos, move.to_square)
-    return None
+        # Taking back a piece of similar worth is a trade, whatever the running total says.
+        previous = captured(*line[i - 1][:2]) if i else -initial
+        if abs(gain - value) <= 1 and previous < max(1, value - 1):
+            return i, san, _piece(pos, move.to_square), gain
+        unnamed = unnamed or (i, san, None, gain)
+    return unnamed
+
+
+def _kept(line, start, color, net):
+    """The least of `net` that `color` still has at any settled point later in the line."""
+    kept = net
+    for pos, move, _ in line[start:]:
+        value = captured(pos, move)
+        net += value if pos.turn == color else -value
+        if pos.turn == color:
+            kept = min(kept, net)
+    if start < len(line) and line[-1][0].turn != color:
+        pos, move, _ = line[-1]
+        # The line stops after the opponent's move; allow for taking back on that square.
+        kept = min(kept, net + exchange(_position_after(pos, move), move.to_square))
+    return kept
+
+
+def _pawns(gain):
+    return "a pawn's worth" if gain == 1 else f"about {gain} pawns' worth"
 
 
 def _purpose(before, move, after):
@@ -200,8 +231,10 @@ def explain(before, move, after, node, following):
             reason = f"{start} begins a forced mate in {proof['mate']}"
         elif sum("+" in s for s in proof["line"][::2]) >= 2:
             reason = f"{start} starts a series of checks against the exposed king"
-        else:
+        elif proof.get("recovered"):
             reason = f"{start} begins a sequence that recovers material"
+        else:
+            reason = f"{start} keeps enough play for the material"
         return (f"This offers the {proof['piece']} on {proof['square']}. "
                 f"If {opponent} accepts with {proof['accept']}, {reason}.")
     if after.is_checkmate():
@@ -226,22 +259,29 @@ def explain(before, move, after, node, following):
             answer = _position_after(pos, response)
             direct = _material_event(reply, not color, -captured(before, move))
             if direct:
-                i, capture, target = direct
-                if i == 0:
+                i, capture, target, gain = direct
+                moves = " ".join(p[2] for p in reply[:i+1])
+                if target is None:
+                    if i <= 4:
+                        return f"In the line {moves}, {opponent} wins {_pawns(gain)} of material."
+                elif i == 0:
                     loose = "undefended " if not after.is_attacked_by(color, response.to_square) else ""
                     return f"This lets {opponent} take the {loose}{target} with {capture}."
-                if i <= 4:
-                    return f"In the line {' '.join(p[2] for p in reply[:i+1])}, {opponent} picks up the {target}."
+                elif i <= 4:
+                    return f"In the line {moves}, {opponent} picks up the {target}."
             if answer.is_check() or len(_targets(answer, response.to_square, not color)) >= 2:
                 return f"This allows {san}, which {_purpose(pos, response, answer)}."
         if best and best[0][1] != move:
-            gain = _material_event(best, color)
-            if gain:
-                i, capture, target = gain
-                if i == 0:
-                    return f"This misses {capture}, which takes the {target}."
-                return f"The stronger line {' '.join(p[2] for p in best[:i+1])} picks up the {target}."
             alternative = best[0][1]
+            if before.is_capture(move) and move.to_square == alternative.to_square:
+                return f"{best_san} is the better way to capture on {_sq(move.to_square)}."
+            event = _material_event(best, color)
+            if event:
+                i, capture, target, gain = event
+                if i == 0 and target:
+                    return f"This misses {capture}, which takes the {target}."
+                result = f"picks up the {target}" if target else f"wins {_pawns(gain)} of material"
+                return f"The stronger line {' '.join(p[2] for p in best[:i+1])} {result}."
             aim = _purpose(before, alternative, _position_after(before, alternative))
             if reply:
                 reply_aim = _purpose(pos, response, answer)
@@ -270,11 +310,16 @@ def explain(before, move, after, node, following):
     return f"This {purpose}."
 
 
-def annotate(session, *, verifier=None):
-    """Enrich both sides, including existing saved sessions. Leave scoring inputs intact."""
+def annotate(session, *, verifier=None, verify=True):
+    """Add explanations for both sides, including existing saved sessions. Scores stay as they are.
+
+    Explanations are an extra: a move that can't be explained is skipped, never fatal.
+    `verify=False` skips the "brilliant" searches, so no engine is started.
+    """
     if session.annotation_version == VERSION or len(session.timeline) < 2:
         return
     probe = verifier or brilliance.Verifier()
+    chess960 = chess.pgn.Headers(session.headers).is_chess960()
     by_ply = {m.ply: m for m in session.all_moves}
     mistakes = {m.ply: m for m in session.mistakes}
     complete = True
@@ -283,10 +328,14 @@ def annotate(session, *, verifier=None):
             following = session.timeline[i+1]
             if not node.get("fen") or not node.get("move_uci"):
                 continue
-            before = chess.Board(node["fen"])
-            move = before.parse_uci(node["move_uci"])
-            after = _position_after(before, move)
-            if node.get("classification") in ("best", "good"):
+            try:
+                before = chess.Board(node["fen"], chess960=chess960)
+                move = before.parse_uci(node["move_uci"])
+                after = _position_after(before, move)
+            except ValueError:
+                _log.warning("No explanation at ply %d", i+1, exc_info=True)
+                continue
+            if verify and node.get("classification") in ("best", "good"):
                 try:
                     proof = brilliance.detect(before, move, after, node,
                                               session.timeline[i-1] if i else None, probe=probe)
@@ -299,11 +348,14 @@ def annotate(session, *, verifier=None):
                     node["base_classification"] = node["classification"]
                     node["classification"] = "brilliant"
                     node["sacrifice"] = proof
-            text = explain(before, move, after, node, following)
-            node["explanation"] = text
+            try:
+                node["explanation"] = explain(before, move, after, node, following)
+            except Exception:  # noqa: BLE001 - one odd position must not cost the whole review
+                _log.warning("No explanation at ply %d", i+1, exc_info=True)
+                node["explanation"] = ""
             for review in (by_ply.get(i+1), mistakes.get(i+1)):
                 if review:
-                    review.comment = text
+                    review.explanation = node["explanation"]
                     review.classification = node["classification"]
         if complete:
             session.annotation_version = VERSION

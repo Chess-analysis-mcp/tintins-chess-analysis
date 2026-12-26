@@ -342,6 +342,10 @@ COACH_AI_AUTO: bool = os.environ.get("CHESS_COACH_AI_AUTO", "0") == "1"
 # The refresh (⟳) button on the summary card always forces a fresh write regardless.
 COACH_AI_PERSIST: bool = os.environ.get("CHESS_COACH_AI_PERSIST", "1") == "1"
 
+# Show the estimated game rating in the Report. Off by default: on real games it is typically
+# hundreds of points away from the player's rating (CHESS_SHOW_GAME_RATING=1 to default it on).
+SHOW_GAME_RATING: bool = os.environ.get("CHESS_SHOW_GAME_RATING", "0") == "1"
+
 # Whether the in-browser "Ask your AI coach" chat injects the player's cross-game coaching profile
 # (recurring patterns from history) into the prompt. On by default; a Settings-panel toggle and
 # CHESS_PERSONALIZE_HISTORY=0 turn it off to send fewer tokens.
@@ -421,7 +425,8 @@ LICHESS_TIMEOUT: float = float(os.environ.get("CHESS_LICHESS_TIMEOUT", "20"))
 # CHESSCOM_API_BASE is overridable for testing. The auto-sync (POST /api/sync/chesscom) checks the
 # configured user's newest CHESSCOM_SYNC_MAX games on app launch and analyses any not yet in
 # history; CHESS_CHESSCOM_SYNC=0 disables the automatic sync (manual fetch still works). Both the
-# on/off flag and the count are user-editable in the Settings panel (settings.json wins over env).
+# on/off flag and the count are user-editable in the Settings panel (settings.json wins over env),
+# and both also govern Lichess sync: one choice for the two sites, kept under its original name.
 CHESSCOM_API_BASE: str = os.environ.get("CHESS_CHESSCOM_API_BASE", "https://api.chess.com").rstrip("/")
 CHESSCOM_TIMEOUT: float = float(os.environ.get("CHESS_CHESSCOM_TIMEOUT", "20"))
 CHESSCOM_SYNC_ENABLED: bool = os.environ.get("CHESS_CHESSCOM_SYNC", "1") != "0"

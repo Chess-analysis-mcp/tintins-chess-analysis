@@ -8,6 +8,8 @@ from __future__ import annotations
 import math
 from typing import Literal
 
+from server import config
+
 Classification = Literal["brilliant", "best", "good", "inaccuracy", "mistake", "blunder"]
 
 # Lichess sigmoid constant for cp -> win%.
@@ -35,6 +37,14 @@ def win_percent(cp: int | float) -> float:
     in as large +/- centipawn values (see win_percent_from_score)."""
     c = max(-_CP_CLAMP, min(_CP_CLAMP, cp))
     return 50.0 + 50.0 * (2.0 / (1.0 + math.exp(-_WIN_K * c)) - 1.0)
+
+
+def cp_from_win_percent(win: float) -> float:
+    """Roughly undo `win_percent`, for reviews that saved only the win chance."""
+    if win <= 0 or win >= 100:
+        return float(config.MATE_SCORE_CP if win >= 100 else -config.MATE_SCORE_CP)
+    w = max(2.5, min(97.5, win))  # beyond this the curve is clamped anyway
+    return round(math.log(w / (100.0 - w)) / _WIN_K, 1)
 
 
 def win_percent_from_score(cp: int | None, mate: int | None) -> float:
@@ -129,6 +139,10 @@ def move_accuracy(win_before: float, win_after: float) -> float:
     drop = max(0.0, win_before - win_after)
     acc = 103.1668 * math.exp(-0.04354 * drop) - 3.1669
     return max(0.0, min(100.0, acc))
+
+
+# Bump when accuracy is calculated differently, so old and new scores are never compared.
+SCORING_VERSION = 2
 
 
 def aggregate_accuracy(accuracies: list[float]) -> float:

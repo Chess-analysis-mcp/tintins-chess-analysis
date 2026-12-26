@@ -59,6 +59,7 @@ def test_both_players_scored_independently_of_headers(monkeypatch, tmp_path):
     assert first.timeline[1]["classification"] == "blunder"
     assert first.timeline[1]["cp_white"] == -165
     assert first.performance["white"] > first.performance["black"]
+    monkeypatch.setattr(config, "SHOW_GAME_RATING", True)
     assert summarize_session(second)["performance"] == first.performance
 
 

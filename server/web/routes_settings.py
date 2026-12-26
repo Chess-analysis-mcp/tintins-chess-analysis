@@ -50,6 +50,7 @@ class SettingsPatch(BaseModel):
     sweep_depth: Literal[14, 16, 18, 20] | None = None
     coach_ai_auto: bool | None = None
     coach_ai_persist: bool | None = None
+    show_game_rating: bool | None = None
     personalize_history: bool | None = None
     puzzle_animations: bool | None = None
     puzzle_auto_advance: bool | None = None

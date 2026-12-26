@@ -30,7 +30,7 @@ import chess
 from server import config
 from server.core import openings
 from server.core import session as session_mod
-from server.core.evaluation import classify_speed
+from server.core.evaluation import SCORING_VERSION, classify_speed
 from server.core.session import ReviewSession
 
 SCHEMA_VERSION = 1
@@ -100,7 +100,7 @@ def load_identities(data_dir: Optional[str] = None) -> dict:
         with open(path, "r", encoding="utf-8") as fh:
             data = json.load(fh)
             return data if isinstance(data, dict) else {}
-    except (FileNotFoundError, json.JSONDecodeError):
+    except (OSError, ValueError):
         return {}
 
 
@@ -655,7 +655,8 @@ def _played_at(headers: dict) -> str:
                        ("Date", "StartTime"), ("Date", "Time")):
         try:
             stamp = headers[day].replace(".", "-") + "T" + headers[clock]
-            return datetime.fromisoformat(stamp).isoformat(timespec="seconds")
+            when = datetime.fromisoformat(stamp).isoformat(timespec="seconds")
+            return when + "Z" if day == "UTCDate" else when  # Z: the board shows it in local time
         except (ValueError, KeyError, TypeError, AttributeError):
             continue
     return _clean_date(headers) or ""
@@ -708,6 +709,7 @@ def _game_id(sess: ReviewSession) -> str:
 
 def build_game_record(sess: ReviewSession, data_dir: Optional[str] = None) -> dict:
     """Turn a ReviewSession into one JSONL-ready coaching record."""
+    from .library import key as library_key
     headers = sess.headers
     side = sess.player
     player_id, platform, player_name = resolve_identity(headers, side, data_dir)
@@ -769,6 +771,8 @@ def build_game_record(sess: ReviewSession, data_dir: Optional[str] = None) -> di
         "date": _clean_date(headers),
         "played_at": _played_at(headers),
         "performance": sess.performance.get(side),
+        "scoring_version": SCORING_VERSION,
+        "library_key": library_key(sess.pgn),
         "white": headers.get("White", "?"),
         "black": headers.get("Black", "?"),
         "result": sess.result,
@@ -815,7 +819,7 @@ def load_records(
     path = _history_path(data_dir)
     latest: dict[tuple, dict] = {}
     try:
-        with open(path, "r", encoding="utf-8") as fh:
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
             for line in fh:
                 line = line.strip()
                 if not line:
@@ -824,9 +828,11 @@ def load_records(
                     rec = json.loads(line)
                 except json.JSONDecodeError:
                     continue
+                if not isinstance(rec, dict):
+                    continue
                 # Short games often share a move sequence. Keep distinct games
                 # apart while retaining legacy IDs used by the puzzle scheduler.
-                identity = link_key(rec.get("game_url"))
+                identity = rec.get("library_key") or link_key(rec.get("game_url"))
                 if not identity and rec.get("pgn"):
                     identity = library_key(rec["pgn"])
                 key = (identity or rec.get("game_id"), rec.get("reviewed_side"))
@@ -843,12 +849,17 @@ def load_records(
 
 
 def has_record(sess: ReviewSession, data_dir: Optional[str] = None) -> bool:
-    """Is this game+side already in history? (A cached analysis can outlive its history line.)"""
+    """Is this game+side already in history, with a current score? (A cached analysis can outlive
+    its history line, and an upgraded one needs its new score recorded.)"""
     from .library import key
     identity = key(sess.pgn)
-    return any(r.get("reviewed_side") == sess.player and (
+    return any(r.get("reviewed_side") == sess.player and _current_score(r) and (
         key(r["pgn"]) == identity if r.get("pgn") else r.get("game_id") == _game_id(sess)
     ) for r in load_records(data_dir=data_dir))
+
+
+def _current_score(record: dict) -> bool:
+    return record.get("scoring_version") == SCORING_VERSION
 
 
 def list_players(data_dir: Optional[str] = None) -> list[str]:
@@ -959,7 +970,7 @@ def history_rows(player_id: Optional[str] = None, data_dir: Optional[str] = None
                 "ply_count": r.get("ply_count"),
                 "time_control": r.get("time_control"),
                 "opponent_elo": r.get("opponent_elo"),
-                "performance": r.get("performance"),
+                "library_key": r.get("library_key"),
                 "counts": r.get("counts") or {},
                 "game_url": r.get("game_url"),
                 "has_pgn": bool(pgn),
@@ -1003,13 +1014,23 @@ def insights(days: Optional[int] = None, data_dir: Optional[str] = None) -> dict
 # --------------------------------------------------------------------------------------
 # Derived profile (rebuildable cache)
 # --------------------------------------------------------------------------------------
-def _aggregate(records: list[dict]) -> dict:
-    """Aggregate a list of game records into one stats view (accuracy, motifs, phases, openings)."""
+def _accuracy(record: dict, current_only: bool) -> Optional[float]:
+    return record.get("accuracy") if not current_only or _current_score(record) else None
+
+
+def _aggregate(records: list[dict], current_only: Optional[bool] = None) -> dict:
+    """Aggregate a list of game records into one stats view (accuracy, motifs, phases, openings).
+
+    Accuracy scores from before and after the scoring change can't be averaged together. Once any
+    game has a current score only those count (`current_only`); everything else uses every game.
+    """
+    if current_only is None:
+        current_only = any(_current_score(r) for r in records)
     agg: dict = {"games": len(records)}
     if not records:
         return agg
 
-    accs = [r["accuracy"] for r in records if r.get("accuracy") is not None]
+    accs = [a for r in records if (a := _accuracy(r, current_only)) is not None]
     results: Counter = Counter(r.get("player_result") for r in records if r.get("player_result"))
     counts: Counter = Counter()
     motifs: Counter = Counter()
@@ -1025,17 +1046,19 @@ def _aggregate(records: list[dict]) -> dict:
         for m in r.get("mistakes", []):
             motifs.update(m.get("motifs", []))
         op = r.get("opening") or r.get("eco") or "Unknown"
-        st = openings.setdefault(op, {"games": 0, "acc_sum": 0.0})
+        accuracy = _accuracy(r, current_only)
+        st = openings.setdefault(op, {"games": 0, "acc_sum": 0.0, "acc_n": 0})
         st["games"] += 1
-        if r.get("accuracy") is not None:
-            st["acc_sum"] += r["accuracy"]
+        if accuracy is not None:
+            st["acc_sum"] += accuracy
+            st["acc_n"] += 1
         # Per-mode (bullet/blitz/rapid/...) breakdown, so coaching can apply mode-appropriate
         # expectations and call out where a player's patterns differ by speed.
         sp = r.get("speed") or "unknown"
         sps = by_speed.setdefault(sp, {"games": 0, "acc_sum": 0.0, "acc_n": 0, "blunders": 0})
         sps["games"] += 1
-        if r.get("accuracy") is not None:
-            sps["acc_sum"] += r["accuracy"]
+        if accuracy is not None:
+            sps["acc_sum"] += accuracy
             sps["acc_n"] += 1
         sps["blunders"] += (r.get("counts") or {}).get("blunder", 0)
 
@@ -1065,7 +1088,7 @@ def _aggregate(records: list[dict]) -> dict:
                     {
                         "opening": k,
                         "games": v["games"],
-                        "avg_accuracy": round(v["acc_sum"] / v["games"], 1) if v["games"] else None,
+                        "avg_accuracy": round(v["acc_sum"] / v["acc_n"], 1) if v["acc_n"] else None,
                     }
                     for k, v in openings.items()
                 ),
@@ -1100,20 +1123,22 @@ def build_profile(player_id: str, data_dir: Optional[str] = None) -> dict:
     if not records:
         return profile
 
+    # Both views must use the same scale, or the update itself would look like a change in form.
+    current_only = any(_current_score(r) for r in records)
     recent_n = config.PROFILE_RECENT_WINDOW
     recent_records = records if recent_n <= 0 else records[-recent_n:]
-    profile["recent"] = {"window": recent_n if recent_n > 0 else None, **_aggregate(recent_records)}
+    profile["recent"] = {"window": recent_n if recent_n > 0 else None, **_aggregate(recent_records, current_only)}
 
     lifetime_n = config.PROFILE_LIFETIME
     if lifetime_n != 0:  # 0 disables the lifetime view (pure sliding window)
         lifetime_records = records if lifetime_n is None else records[-lifetime_n:]
-        profile["lifetime"] = _aggregate(lifetime_records)
+        profile["lifetime"] = _aggregate(lifetime_records, current_only)
 
     profile["recent_games"] = [
         {
             "date": r.get("date"),
             "opening": r.get("opening") or r.get("eco"),
-            "accuracy": r.get("accuracy"),
+            "accuracy": _accuracy(r, current_only),
             "result": r.get("player_result"),
             "blunders": (r.get("counts") or {}).get("blunder", 0),
         }

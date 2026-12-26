@@ -23,6 +23,7 @@ from server.core.evaluation import (
     aggregate_accuracy,
     classify,
     classify_speed,
+    cp_from_win_percent,
     move_accuracy,
     performance_rating,
     thresholds_for_elo,
@@ -31,6 +32,10 @@ from server.core.evaluation import (
     win_percent_from_score,
 )
 from server.core.session import MoveReview, ReviewSession
+
+
+class UnsupportedGame(ValueError):
+    """A game that can never be reviewed (a variant), so trying again won't help."""
 
 
 @dataclass
@@ -62,7 +67,7 @@ def _evaluate_position(board: chess.Board, *, depth: int) -> _PosEval:
         cp = float(config.MATE_SCORE_CP) if side_to_move_won else float(-config.MATE_SCORE_CP)
         return _PosEval(win_stm=win, cp_stm=cp, best_pv_uci=[], is_terminal=True)
 
-    res = engine.analyse(board.fen(), depth=depth, multipv=1)
+    res = engine.analyse(board.fen(), depth=depth, multipv=1, chess960=board.chess960)
     best = res.best
     return _PosEval(
         win_stm=win_percent_from_score(best.cp, best.mate),
@@ -71,6 +76,40 @@ def _evaluate_position(board: chess.Board, *, depth: int) -> _PosEval:
         best_pv_uci=list(best.pv_uci),
         is_terminal=False,
     )
+
+
+def _drawn_at_end(board: chess.Board, result: str) -> bool:
+    """Did the game end here as a draw by repetition or the fifty-move rule?
+
+    Only for the final position: mid-game, a draw that could be claimed is not a draw yet.
+    """
+    return result == "1/2-1/2" and (board.is_repetition(3) or board.is_fifty_moves())
+
+
+def _grade(
+    before: chess.Board, move: chess.Move, best_uci: str | None, win_before: float,
+    win_after: float, *, book: bool, thresholds, ends_in_draw: bool = False,
+) -> dict:
+    """Judge one move from the mover's win chances before and after it."""
+    raw_drop = win_before - win_after
+    forced = before.legal_moves.count() == 1
+    # Fixed-depth searches can disagree after playing the recommendation. Preserve the raw
+    # difference on the graph without penalising the player. The engine doesn't see repetitions
+    # though, so a "best" move that throws away a win by completing one still counts.
+    optimal = forced or (move.uci() == best_uci and not (ends_in_draw and raw_drop >= 5))
+    drop = 0.0 if optimal else raw_drop
+    classification = "best" if optimal else classify(win_before, win_after, thresholds=thresholds)
+    if classification == "best" and not optimal:
+        classification = "good"
+    return {
+        "classification": classification,
+        "forced": forced,
+        "accuracy": 100.0 if optimal else move_accuracy(win_before, win_after),
+        "drop": drop,
+        # Ignore trivial conversions / hopeless positions unless the move actually surrendered a
+        # meaningful chance. Keep real opening errors.
+        "decision": not forced and (drop >= 5 or (not book and 5 < win_before < 95)),
+    }
 
 
 def _pv_to_san(board: chess.Board, pv_uci: list[str], *, max_plies: int = 12) -> list[str]:
@@ -171,6 +210,15 @@ def analyze_game(
         raise ValueError("Could not parse a game from the provided PGN.")
 
     headers = dict(game.headers)
+    try:
+        board = game.board()
+    except ValueError:  # a variant python-chess doesn't know, or an unusable starting position
+        board = None
+    if board is None or board.uci_variant != "chess":
+        raise UnsupportedGame(
+            f"This is a {headers['Variant']} game. Only standard chess and Chess960 can be reviewed."
+            if headers.get("Variant") else "This game starts from a position that isn't valid."
+        )
     me = resolve_player(headers, player)
     my_turn = chess.WHITE if me == "white" else chess.BLACK
 
@@ -184,7 +232,6 @@ def analyze_game(
     # Replay the mainline, collecting (board_before, move) pairs plus each move's remaining
     # clock from [%clk] comments (None when the PGN has no clocks). We still ignore NAGs and
     # variations by only following the first variation (== the mainline).
-    board = game.board()
     steps: list[tuple[chess.Board, chess.Move]] = []
     clocks: list[float | None] = []  # remaining seconds for the side that just moved, per ply
     node = game
@@ -220,6 +267,9 @@ def analyze_game(
         _report(len(pos_evals))
     pos_evals.append(_evaluate_position(final_board, depth=depth))
     _report(len(pos_evals))
+    drawn = _drawn_at_end(final_board, headers.get("Result", "*"))
+    if drawn:
+        pos_evals[-1] = _PosEval(win_stm=50.0, cp_stm=0.0, best_pv_uci=[], is_terminal=True)
 
     all_my_moves: list[MoveReview] = []
     white_accs: list[float] = []
@@ -237,19 +287,17 @@ def analyze_game(
         win_after = 100.0 - eval_next.win_stm
         cp_before = eval_at.cp_stm
         cp_after = -eval_next.cp_stm
-        # Fixed-depth searches can disagree after playing the recommendation.
-        # Preserve the raw difference on the graph without penalising the player.
-        forced = before.legal_moves.count() == 1
         best_uci = eval_at.best_pv_uci[0] if eval_at.best_pv_uci else None
-        optimal = forced or move.uci() == best_uci
-        acc = 100.0 if optimal else move_accuracy(win_before, win_after)
         side = "white" if mover_is_white else "black"
         after = steps[i + 1][0] if i + 1 < len(steps) else final_board
         book = i < 30 and openings.is_named_position(after)
-        # Ignore trivial conversions / hopeless positions unless the move
-        # actually surrendered a meaningful chance. Keep real opening errors.
-        drop = 0.0 if optimal else win_before - win_after
-        if not forced and (drop >= 5 or (not book and 5 < win_before < 95)):
+        grade = _grade(
+            before, move, best_uci, win_before, win_after, book=book,
+            thresholds=thresholds if before.turn == my_turn else None,
+            ends_in_draw=drawn and i == len(steps) - 1,
+        )
+        acc, drop, classification = grade["accuracy"], grade["drop"], grade["classification"]
+        if grade["decision"]:
             decisions[side].append(acc)
 
         if mover_is_white:
@@ -257,14 +305,8 @@ def analyze_game(
         else:
             black_accs.append(acc)
 
-        classification = "best" if optimal else classify(
-            win_before, win_after,
-            thresholds=thresholds if before.turn == my_turn else None,
-        )
-        if classification == "best" and not optimal:
-            classification = "good"
         annotations.append({
-            "classification": classification, "forced": forced, "book": book,
+            "classification": classification, "forced": grade["forced"], "book": book,
             "accuracy": round(acc, 1), "clock": clocks[i],
             "win_loss": round(max(0.0, drop), 2),
             "line": _pv_to_san(before, eval_at.best_pv_uci, max_plies=8),
@@ -358,6 +400,68 @@ def analyze_game(
     from .move_coach import annotate
     annotate(session)
     return session
+
+
+def rescore(sess: ReviewSession) -> ReviewSession:
+    """Bring a review saved by an older version up to the current scoring, without the engine.
+
+    The win chances and best moves are already in the saved timeline. What it never stored (the
+    engine lines for the opponent's moves) stays missing until the game is analysed again.
+    """
+    game = chess.pgn.read_game(io.StringIO(sess.pgn))
+    mainline = list(game.mainline())
+    timeline = sess.timeline
+    if len(timeline) != len(mainline) + 1:
+        raise ValueError("The saved review doesn't match its game.")
+    reviews = {m.ply: m for m in sess.all_moves}
+    accuracies: dict[str, list[float]] = {"white": [], "black": []}
+    decisions: dict[str, list[float]] = {"white": [], "black": []}
+    board = game.board()
+    for i, played in enumerate(mainline):
+        node, following, move = timeline[i], timeline[i + 1], played.move
+        side = node["color"]
+        white = side == "white"
+        before = board.copy(stack=False)
+        board.push(move)
+        book = i < 30 and openings.is_named_position(board)
+        win = [n["win_white"] if white else 100.0 - n["win_white"] for n in (node, following)]
+        mine = reviews.get(i + 1)
+        grade = _grade(
+            before, move, node.get("best_uci"), *win, book=book,
+            thresholds=sess.thresholds if mine else None,
+            ends_in_draw=i == len(mainline) - 1 and _drawn_at_end(board, sess.result),
+        )
+        accuracies[side].append(grade["accuracy"])
+        if grade["decision"]:
+            decisions[side].append(grade["accuracy"])
+        node.update(
+            classification=grade["classification"], forced=grade["forced"], book=book,
+            accuracy=round(grade["accuracy"], 1), clock=played.clock(),
+            win_loss=round(max(0.0, grade["drop"]), 2), mistake_index=None,
+            phase=history._phase(before.fen(), before.fullmove_number),
+        )
+        if mine:
+            # My own moves saved the evaluation on both sides of them.
+            sign = 1 if white else -1
+            node["cp_white"], following["cp_white"] = mine.eval_before * sign, mine.eval_after * sign
+            node["line"] = mine.best_line_san[:8]
+            mine.classification = grade["classification"]
+            mine.accuracy = round(grade["accuracy"], 1)
+            mine.win_swing = round(grade["drop"], 1)
+    for node in timeline:  # a first or last position next to none of my moves
+        node.setdefault("cp_white", cp_from_win_percent(node["win_white"]))
+    sess.mistakes = [
+        m for m in sess.all_moves if m.classification in ("inaccuracy", "mistake", "blunder")
+    ]
+    for index, m in enumerate(sess.mistakes):
+        timeline[m.ply - 1]["mistake_index"] = index
+        m.comment = m.comment or _mistake_comment(
+            m.win_before, m.win_after, m.best_move_san, m.best_line_san, [])
+    sess.accuracy_white = round(aggregate_accuracy(accuracies["white"]), 1)
+    sess.accuracy_black = round(aggregate_accuracy(accuracies["black"]), 1)
+    sess.performance = {side: performance_rating(accs) for side, accs in decisions.items()}
+    sess.decisions = {side: len(accs) for side, accs in decisions.items()}
+    return sess
 
 
 def _win_white(pe: "_PosEval", turn: chess.Color) -> float:

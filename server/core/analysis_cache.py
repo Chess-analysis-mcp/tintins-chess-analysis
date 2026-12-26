@@ -33,6 +33,7 @@ from server.core.session import ReviewSession
 # Bump when the on-disk payload shape (or ReviewSession schema) changes incompatibly, so stale
 # files are ignored rather than mis-parsed.
 CACHE_VERSION = 2
+_RESCORABLE = 1  # reviews saved before the scoring change; upgraded on open, without the engine
 
 
 def _signature() -> list:
@@ -103,6 +104,8 @@ def store(sess: ReviewSession) -> None:
             return
         path = _session_path(ucis, sess.player, sess.pgn)
         os.makedirs(_cache_dir(), exist_ok=True)
+        if not sess.coach_ai_text:
+            sess.coach_ai_text = _saved_summary(path, sess.pgn)
         payload = {
             "version": CACHE_VERSION,
             "signature": _signature(),
@@ -117,6 +120,18 @@ def store(sess: ReviewSession) -> None:
         _prune()
     except Exception:  # pragma: no cover - caching must never break a review
         pass
+
+
+def _saved_summary(path: str, pgn: str) -> Optional[str]:
+    """The AI summary already saved for this game, so analysing it again doesn't lose it."""
+    if not config.COACH_AI_PERSIST:
+        return None
+    try:
+        with open(path, encoding="utf-8") as fh:
+            previous = json.load(fh)["session"]
+        return previous.get("coach_ai_text") if previous["pgn"].strip() == pgn.strip() else None
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return None
 
 
 def load(pgn: str, player: str = "auto", *, saved: bool = False) -> Optional[ReviewSession]:
@@ -140,10 +155,12 @@ def load(pgn: str, player: str = "auto", *, saved: bool = False) -> Optional[Rev
             return None
         with open(path, "r", encoding="utf-8") as fh:
             payload = json.load(fh)
-        if payload.get("version") != CACHE_VERSION:
+        old = payload.get("version") == _RESCORABLE
+        if not old and payload.get("version") != CACHE_VERSION:
             return None
-        if not saved and (payload.get("signature") != _signature()
-                          or payload.get("sweep_depth") != config.SWEEP_DEPTH):
+        # Old reviews carry no signature; their depth still has to match.
+        if not saved and (payload.get("sweep_depth") != config.SWEEP_DEPTH
+                          or (not old and payload.get("signature") != _signature())):
             return None
         sess = ReviewSession.model_validate(payload["session"])
         # Identical move lists can be played from different starting positions,
@@ -151,7 +168,13 @@ def load(pgn: str, player: str = "auto", *, saved: bool = False) -> Optional[Rev
         if sess.pgn.strip() != pgn.strip():
             return None
         from .move_coach import annotate
-        annotate(sess)
+        if old:
+            from .game_analysis import rescore
+            rescore(sess)
+            annotate(sess, verify=False)
+            store(sess)
+        else:
+            annotate(sess)
         # Fresh open: drop any saved navigation state.
         sess.current_index = 0
         sess.explore_fen = None

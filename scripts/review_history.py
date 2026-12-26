@@ -21,8 +21,7 @@ def main() -> int:
                 if session is None:
                     session = game_analysis.analyze_game(pgn, player=side)
                     analysis_cache.store(session)
-                elif (session.performance.get(side) == row.get("performance")
-                      and row["accuracy"] == getattr(session, f"accuracy_{side}")):
+                elif history.has_record(session):
                     continue
                 history.record_game(session)
                 print(f"{i}/{len(games)} reviewed at depth {session.sweep_depth}", flush=True)

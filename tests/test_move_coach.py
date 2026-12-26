@@ -91,3 +91,54 @@ def test_ordinary_moves_never_trigger_verification(line, san):
     assert brilliance.detect(board, m, after, {"classification":"best", "win_loss":0},
                              {"move_san":line.split()[-1], "move_uci":board.peek().uci()},
                              probe=unexpected) is None
+
+
+def line_event(moves_before, line):
+    board = chess.Board()
+    for san in moves_before.split():
+        board.push_san(san)
+    return move_coach._material_event(move_coach._safe_line(board, line.split()), board.turn)
+
+
+def test_a_queen_trade_is_not_a_won_queen():
+    # White wins one pawn on the way to trading queens.
+    event = line_event("e4 d5", "exd5 Nf6 d4 Nxd5 Nf3 e5 dxe5")
+    assert event is None or event[2] != "queen on d8"
+    board = chess.Board("3qk3/8/8/3p4/4P3/8/8/3QK3 w - - 0 1")
+    text = explanation(board, "Ke2", "mistake", best=["exd5", "Qxd5", "Qxd5"])
+    assert "picks up the queen on d5" in text  # the pawn is recaptured, then the queen is lost
+    board = chess.Board("3qk3/8/4p3/3p4/4P3/8/8/3QK3 w - - 0 1")
+    text = explanation(board, "Ke2", "mistake", best=["exd5", "Qxd5", "Qxd5", "exd5"])
+    assert "queen" not in text
+
+
+def test_a_mixed_exchange_reports_only_the_overall_gain():
+    board = chess.Board("3qk3/8/8/4p3/8/5N2/8/3QK3 w - - 0 1")
+    text = explanation(board, "Kf1", "mistake", best=["Nxe5", "Qxd1+", "Kxd1"])
+    assert "picks up the queen" not in text
+    assert "pawn" in text
+
+
+def test_capturing_the_same_piece_is_not_missing_it():
+    board = chess.Board("4k3/8/8/3n4/4P3/2N5/8/4K3 w - - 0 1")
+    text = explanation(board, "exd5", "inaccuracy", best=["Nxd5"])
+    assert "misses" not in text and "Nxd5" in text
+
+
+def test_sacrifice_text_claims_recovery_only_when_proven():
+    board = chess.Board()
+    move = board.parse_san("e4")
+    after = board.copy()
+    after.push(move)
+    proof = {"line": ["Qh5"], "piece": "rook", "square": "a1", "accept": "Qxa1", "mate": None}
+    node = {"classification": "brilliant", "sacrifice": proof}
+    assert "recovers material" not in move_coach.explain(board, move, after, node, {})
+    proof["recovered"] = True
+    assert "recovers material" in move_coach.explain(board, move, after, node, {})
+
+
+def test_a_piece_won_back_later_in_the_line_is_not_won():
+    board = chess.Board("rn1k1bnr/ppp2ppp/8/4pb2/4N3/8/PP3PPP/R1BQKB1R w KQ - 0 1")
+    for reply in ("Kc8 h3 Bxe4 Qg4+ Nd7 Qxe4", "Bxe4 Qa4+ Nc6 Qxe4"):
+        text = explanation(board, "a3", "mistake", reply=reply.split())
+        assert "picks up the knight" not in text and "lets Black take" not in text

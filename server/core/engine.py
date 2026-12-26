@@ -58,7 +58,7 @@ class _EnginePool:
         self._lock = threading.Lock()
         self._started = False
         self.name: str | None = None
-        self._cache: dict[tuple[str, int, int], AnalysisResult] = {}
+        self._cache: dict[tuple[str, int, int, bool], AnalysisResult] = {}
 
     def _spawn_one(self) -> chess.engine.SimpleEngine:
         """Start and configure one Stockfish process."""
@@ -86,17 +86,18 @@ class _EnginePool:
         *,
         depth: int = config.DEFAULT_DEPTH,
         multipv: int = 1,
+        chess960: bool = False,
     ) -> AnalysisResult:
         multipv = max(1, multipv)
         # Normalise FEN for stable cache keys (en passant / move counters matter to
         # the engine, so keep the full FEN as-is).
-        key = (fen, depth, multipv)
+        key = (fen, depth, multipv, chess960)
         cached = self._cache.get(key)
         if cached is not None:
             return cached
 
         self._ensure_started()
-        board = chess.Board(fen)
+        board = chess.Board(fen, chess960=chess960)
         # A pooled engine whose process has died (crash, OOM, a stray `pkill stockfish`)
         # raises EngineTerminatedError on use. If we just put it back, it poisons every
         # later call. So on an engine-level failure we discard the broken process, spawn a
@@ -168,9 +169,11 @@ def engine_name() -> str | None:
     return _POOL.name
 
 
-def analyse(fen: str, *, depth: int = config.DEFAULT_DEPTH, multipv: int = 1) -> AnalysisResult:
+def analyse(
+    fen: str, *, depth: int = config.DEFAULT_DEPTH, multipv: int = 1, chess960: bool = False
+) -> AnalysisResult:
     """Analyse a FEN at fixed depth. Cached and reproducible."""
-    return _POOL.analyse(fen, depth=depth, multipv=multipv)
+    return _POOL.analyse(fen, depth=depth, multipv=multipv, chess960=chess960)
 
 
 def shutdown() -> None:

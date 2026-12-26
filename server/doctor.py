@@ -91,7 +91,7 @@ def _coach_status(claude_path: str | None) -> dict:
     if config.CODEX_ENABLED:
         auth = codex_cli.login_status()
         if auth["logged_in"]:
-            return {"ok": True, "detail": "Codex connected with ChatGPT"}
+            return {"ok": True, "detail": "Codex connected with ChatGPT", "sees_moves": True}
         hint = "Sign in with codex login." if auth["installed"] else "Install the Codex CLI."
         return {"ok": False, "detail": "Codex unavailable", "hint": hint}
     if (config.ANTHROPIC_API_KEY or "").strip():

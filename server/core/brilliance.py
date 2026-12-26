@@ -10,6 +10,10 @@ from . import engine
 VALUES = {chess.PAWN: 1, chess.KNIGHT: 3, chess.BISHOP: 3, chess.ROOK: 5, chess.QUEEN: 9,
           chess.KING: 0, None: 0}
 DEPTH = 18
+# Some sharp positions take half a minute to reach DEPTH. A node budget (unlike a time limit) stops
+# them at the same point on every computer, so a game always gets the same labels.
+NODES = 3_000_000
+MIN_DEPTH = 14
 
 
 class Verifier:
@@ -31,8 +35,10 @@ class Verifier:
             self.worker = chess.engine.SimpleEngine.popen_uci(config.STOCKFISH_PATH, timeout=15)
             self.worker.configure({"Threads": 1, "Hash": 64})
         board = chess.Board(fen)
-        infos = self.worker.analyse(board, chess.engine.Limit(depth=depth),
+        infos = self.worker.analyse(board, chess.engine.Limit(depth=depth, nodes=NODES),
                                     multipv=multipv, game=object())
+        if any(info.get("depth", 0) < MIN_DEPTH and not info["score"].is_mate() for info in infos):
+            return engine.AnalysisResult(fen, depth, [])  # too shallow to prove anything
         lines = []
         for info in infos:
             score = info["score"].pov(board.turn)
@@ -126,7 +132,7 @@ def _compensation(board, line, move, cost, stationary):
     first = board.parse_uci(line.pv_uci[0])
     if captured(board, first) >= cost and not forced_mate and checks < 2:
         return None
-    return moves
+    return moves, net >= cost
 
 
 def detect(before: chess.Board, move: chess.Move, after: chess.Board, node: dict,
@@ -155,25 +161,30 @@ def detect(before: chess.Board, move: chess.Move, after: chess.Board, node: dict
     value, other = _cp(chosen), _cp(alternative)
     if other >= 300 or value < -55:
         return None
-    defense = search(after.fen(), depth=DEPTH, multipv=1).best
+    defense = search(after.fen(), depth=DEPTH, multipv=1)
+    if not defense.lines:
+        return None
+    defense = defense.best
     if _cp(defense) > 55 or (defense.mate is None and defense.cp is None):
         return None
     # An equalising resource must rescue a demonstrably worse alternative.
     if value < 50 and (other > -80 or value - other < 45):
         return None
     for accepted, reply, piece, cost, stationary in offers:
-        recovery = search(accepted.fen(), depth=DEPTH, multipv=1).best
-        if _cp(recovery) < 50:
+        recovery = search(accepted.fen(), depth=DEPTH, multipv=1)
+        if not recovery.lines or _cp(recovery.best) < 50:
             continue
-        continuation = _compensation(accepted, recovery, move, cost, stationary)
-        if not continuation:
+        recovery = recovery.best
+        compensation = _compensation(accepted, recovery, move, cost, stationary)
+        if not compensation:
             continue
+        continuation, recovered = compensation
         # A close runner-up qualifies only for a substantial, difficult investment.
         if value - other < 50 and (cost < 3 or sum("+" in s for s in continuation[::2]) < 2):
             continue
         return {
             "piece": chess.piece_name(piece), "square": chess.square_name(reply.to_square),
-            "accept": after.san(reply), "line": continuation, "cost": cost,
+            "accept": after.san(reply), "line": continuation, "cost": cost, "recovered": recovered,
             "mate": recovery.mate, "verification_depth": DEPTH,
             "alternative": before.san(before.parse_uci(alternative.pv_uci[0])),
             "alternative_cp": alternative.cp, "alternative_mate": alternative.mate,
