@@ -5,6 +5,7 @@ FastAPI. State is redirected to a tmp DATA_DIR so the suite never touches the us
 """
 from __future__ import annotations
 
+import chess
 import pytest
 from fastapi.testclient import TestClient
 
@@ -36,30 +37,6 @@ def test_next_returns_a_solvable_puzzle_without_the_solution(client):
     assert "moves" not in nx  # the solution is never sent to the client
 
 
-def test_has_engine_detects_a_windows_style_managed_path(monkeypatch):
-    """On Windows the managed engine is C:\\...\\stockfish.exe (backslashes); the old '/'-only check
-    read that as "no engine" and disabled From-your-games + interleave. Simulate a Windows path."""
-    from server.web import routes_puzzles as rp
-
-    win_path = r"C:\Users\me\AppData\Roaming\Tintin\data\engine\stockfish.exe"
-    monkeypatch.setattr(rp.shutil, "which", lambda p: None)  # not resolvable on PATH
-    monkeypatch.setattr(rp.os, "sep", "\\")
-    monkeypatch.setattr(rp.os, "altsep", "/")
-    monkeypatch.setattr(rp.os.path, "exists", lambda p: p == win_path)
-    monkeypatch.setattr(rp.config, "STOCKFISH_PATH", win_path)
-    assert rp._has_engine() is True
-
-
-def test_has_engine_falls_back_to_existing_path_on_this_os(monkeypatch, tmp_path):
-    from server.web import routes_puzzles as rp
-
-    engine = tmp_path / "stockfish"
-    engine.write_text("")  # exists but not executable / not on PATH
-    monkeypatch.setattr(rp.shutil, "which", lambda p: None)
-    monkeypatch.setattr(rp.config, "STOCKFISH_PATH", str(engine))
-    assert rp._has_engine() is True
-
-
 def test_interleave_can_swap_in_a_mistake_puzzle(client, monkeypatch):
     """With interleave on + a mistake puzzle available, a tactics request can serve an own-game
     position instead — carrying the played move for the grey "you played" arrow."""
@@ -68,7 +45,7 @@ def test_interleave_can_swap_in_a_mistake_puzzle(client, monkeypatch):
     fake = {"id": "g1:white:3", "key": "g1:white:3", "source": "your_games",
             "fen": "8/8/8/8/8/8/8/8 w - - 0 1", "side_to_move": "white", "motifs": [],
             "played_uci": "e2e4", "played_san": "e4", "best_uci": "d2d4", "win_drop": 12.3}
-    monkeypatch.setattr(rp, "_has_engine", lambda: True)
+    monkeypatch.setattr(config, "find_stockfish", lambda: "/engine")
     monkeypatch.setattr(rp.puzzle_mistakes, "next_mistake_puzzle", lambda *a, **k: dict(fake))
     monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE", True)
     monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE_PROB", 1.0)  # force the swap
@@ -156,8 +133,6 @@ def test_storm_start_serves_a_puzzle_and_scoreboard(client):
     assert view["score"] == 0 and view["remaining"] > 0
     assert view["puzzle"]["id"] and view["puzzle"]["side_to_move"] in ("white", "black")
     assert "moves" not in view["puzzle"]  # never leak the solution
-    st = client.get("/api/puzzle/storm/state").json()
-    assert st["active"] is True and "high" in st
 
 
 def test_storm_full_solve_scores_then_next(client):
@@ -182,7 +157,41 @@ def test_storm_wrong_move_records_a_miss(client):
 def test_storm_end_persists_and_clears(client):
     client.post("/api/puzzle/storm/start")
     assert client.post("/api/puzzle/storm/end").json()["ended"] is True
-    assert client.get("/api/puzzle/storm/state").json()["active"] is False
+    assert client.post("/api/puzzle/storm/move", json={"uci": "e2e4"}).json()["error"] == "No active storm."
+
+
+def test_storm_leaves_the_trainers_puzzle_alone(client, monkeypatch):
+    """Neither a reload nor a late Storm request may put a Storm puzzle in the rated trainer."""
+    monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE", False)
+    puzzle = client.get("/api/puzzle/next").json()
+
+    def still_there():
+        current = client.get("/api/puzzle/current").json()
+        return current["active"] and current["id"] == puzzle["id"] and not current["finished"]
+
+    client.post("/api/puzzle/storm/start")
+    assert still_there()
+    client.post("/api/puzzle/storm/move", json={"uci": "a1a1"})
+    client.get("/api/puzzle/storm/next")
+    assert still_there()
+    client.post("/api/puzzle/storm/end")
+    assert still_there()
+    move = puzzles_mod.get_puzzle(puzzle["id"])["moves"][1]
+    assert client.post("/api/puzzle/move", json={"id": puzzle["id"], "uci": move}).json()["correct"] is True
+
+
+def test_explaining_a_storm_puzzle_ignores_the_trainers_attempt_at_it(client, monkeypatch):
+    from server import ai_coach
+
+    monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE", False)
+    puzzle = client.get("/api/puzzle/next").json()
+    answer = puzzles_mod.get_puzzle(puzzle["id"])["moves"][1]
+    wrong = next(m.uci() for m in chess.Board(puzzle["solve_fen"]).legal_moves if m.uci() != answer)
+    client.post("/api/puzzle/move", json={"id": puzzle["id"], "uci": wrong})
+    asked = []
+    monkeypatch.setattr(ai_coach, "explain_puzzle", lambda *a, **kw: asked.append(kw) or {"answer": ""})
+    client.post("/api/puzzle/explain", json={"id": puzzle["id"], "outcome": "failed", "your_move": "h7h6"})
+    assert asked == [{"your_move": "h7h6", "tried": None}]
 
 
 def test_storm_review_logs_a_missed_puzzle(client):

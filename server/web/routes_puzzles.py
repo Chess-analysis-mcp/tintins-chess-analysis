@@ -1,23 +1,19 @@
 """Puzzle-trainer API routes (all under /api/puzzle).
 
 Sync handlers, like the board routes: selection/validation is pure-Python (engine-free) and the
-optional coach spawns `claude -p` in the threadpool. Everything is wrapped so a puzzle bug can
+optional coach runs in the threadpool. Everything is wrapped so a puzzle bug can
 never break the analysis board — a failure returns `{error}` rather than raising. The request
 middleware already calls `lifecycle.touch()`, so handlers don't.
 """
 from __future__ import annotations
-
-import os
-import random
-import shutil
 
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from server import config
-from server import claude_bridge
-from server.core import lines
+from server import ai_coach
+from server.core import ai
 from server.core import puzzle_flow
 from server.core import puzzle_mistakes
 from server.core import puzzle_rating
@@ -26,23 +22,6 @@ from server.core import puzzle_storm
 from server.core import puzzles as puzzles_mod
 
 router = APIRouter()
-
-
-def _has_engine() -> bool:
-    path = config.STOCKFISH_PATH
-    if shutil.which(path):
-        return True
-    # A full/relative path that exists but which() didn't resolve (e.g. an extension PATHEXT missed,
-    # or no exec bit) still counts — the engine pool launches it by path anyway. Detect a path-like
-    # string with the OS separators, not a literal "/" (Windows uses "\\", which the old check missed
-    # so a managed C:\...\stockfish.exe read as "no engine" and disabled From-your-games/interleave).
-    looks_like_path = os.sep in path or bool(os.altsep and os.altsep in path)
-    return bool(looks_like_path and os.path.exists(path))
-
-
-def _has_llm() -> bool:
-    # Any configured own backend (custom model, ChatGPT via Codex, API key) or the `claude` CLI.
-    return bool(claude_bridge._byo_backend() is not None or shutil.which("claude"))
 
 
 def _disabled() -> JSONResponse:
@@ -67,28 +46,14 @@ def puzzle_config() -> dict:
         "storm_best_combo": state.get("storm_best_combo", 0),
         "storm_duration": config.PUZZLE_STORM_DURATION,
         "themes_available": puzzles_mod.available_themes(),
-        "has_engine": _has_engine(),
-        "has_llm": _has_llm(),
+        "has_engine": bool(config.find_stockfish()),
+        "has_llm": ai.available(),
+        "non_motif_themes": sorted(puzzles_mod.NON_MOTIF_THEMES),
     }
 
 
-def _mistake_puzzle_response(state: dict) -> JSONResponse:
-    """Serve a 'from your games' mistake puzzle (P3.5). Gated on the engine (it validates moves)."""
-    if not _has_engine():
-        return JSONResponse(
-            {"error": "Mistake puzzles need the chess engine (Stockfish) to check your moves."},
-            status_code=409,
-        )
-    puzzle = puzzle_mistakes.next_mistake_puzzle(state)
-    if not puzzle:
-        return JSONResponse(
-            {"error": "No mistake puzzles yet - analyse some of your games first."},
-            status_code=404,
-        )
-    puzzle_session.set_current(puzzle)
-    # Remember it so the next pick/skip serves a different position, then persist.
-    puzzle_mistakes.mark_mistake_served(state, puzzle["key"])
-    puzzle_rating.save_state(state)
+def _mistake_puzzle_response(puzzle: dict, state: dict) -> JSONResponse:
+    """The board's view of a 'from your games' mistake puzzle (P3.5)."""
     # Play in the opponent's preceding move (when we could reconstruct it) so the solver sees the
     # move that created the position, exactly like a curated puzzle's setup move. `solve_fen` stays
     # the mistake position (the engine validates from `puzzle["fen"]`, which is unchanged).
@@ -140,40 +105,12 @@ def puzzle_next(
     """
     if not config.PUZZLES_ENABLED:
         return _disabled()
-    state = puzzle_rating.load_state()
-    if source == "your_games":
-        return _mistake_puzzle_response(state)
-    # Occasionally swap a curated tactic for an own-game mistake puzzle (Settings-toggleable), so the
-    # trainer surfaces the player's real weaknesses without them switching source. Only when the
-    # engine is present (mistake puzzles validate live) and a mistake puzzle is actually available;
-    # a difficulty override means the user is steering the curated stream, so leave it alone.
-    if (
-        config.PUZZLE_MISTAKE_INTERLEAVE
-        and difficulty is None
-        and _has_engine()
-        and random.random() < config.PUZZLE_MISTAKE_INTERLEAVE_PROB
-        and puzzle_mistakes.next_mistake_puzzle(state) is not None
-    ):
-        return _mistake_puzzle_response(state)
-    if weakness:
-        themes = puzzles_mod.weakness_themes(state) or None
-    else:
-        themes = [t.strip() for t in theme.split(",") if t.strip()] if theme else None
-    puzzle = puzzles_mod.next_puzzle(
-        state["rating"],
-        themes=themes,
-        exclude=set(state.get("seen_ids", [])),
-        seed=state.get("user_seed"),
-        difficulty=difficulty,
-        rd=state.get("rd"),
-    )
-    if not puzzle:
-        return JSONResponse({"error": "No puzzles available."}, status_code=404)
-
-    puzzle_rating.mark_seen(state, puzzle["id"])
-    puzzle_rating.save_state(state)
-    puzzle_session.set_current(puzzle)
-
+    try:
+        puzzle, state, themes = puzzle_flow.next_puzzle(theme, difficulty, weakness, source)
+    except puzzle_flow.NoPuzzle as exc:
+        return JSONResponse({"error": str(exc)}, status_code=404)
+    if puzzle.get("source") == "your_games":
+        return _mistake_puzzle_response(puzzle, state)
     return JSONResponse({
         "id": puzzle["id"],
         "fen": puzzle["fen"],
@@ -184,59 +121,13 @@ def puzzle_next(
         "rating": int(round(float(puzzle.get("rating", 1500)))),
         "your_rating": int(round(state["rating"])),
         "game_url": puzzle.get("game_url"),
-        "trained_themes": themes or [],
+        "trained_themes": themes,
     })
 
 
 class MoveBody(BaseModel):
     id: str
     uci: str
-
-
-def _score_attempt(prog, *, score: float, hinted_or_given: bool) -> dict:
-    """Apply one terminal outcome to the rating state at most once. Returns a rating summary.
-
-    Thin alias for the shared `puzzle_flow.score_attempt` so the board and the MCP tools rate an
-    attempt by exactly the same rule.
-    """
-    return puzzle_flow.score_attempt(prog, score=score, hinted_or_given=hinted_or_given)
-
-
-def _mistake_move(prog, uci: str) -> JSONResponse:
-    """Validate a move for a 'from your games' mistake puzzle: accept any move whose win% drop is
-    under the game's inaccuracy threshold (multi-solution). UNRATED - never touches Glicko."""
-    puzzle = prog.puzzle
-    result = lines.engine_line(puzzle["fen"], move=uci)
-    move = result.get("move")
-    if not move:  # illegal / unparseable move
-        return JSONResponse({"correct": False, "is_complete": False, "can_retry": True,
-                             "error": "Illegal move."})
-    swing = float(move.get("win_swing", 99.0))
-    accept = float(puzzle.get("accept_swing", 5.0))
-    solved = swing < accept
-    prog.tried.append({"uci": uci, "fen_before": puzzle["fen"], "correct": solved, "ply_index": 1})
-
-    if solved:
-        prog.finished = True
-        if not prog.scored:
-            state = puzzle_rating.load_state()
-            puzzle_mistakes.record_practice_result(state, puzzle["key"], solved=True)
-            puzzle_rating.save_state(state)
-            prog.scored = True
-        return JSONResponse({
-            "correct": True, "is_complete": True, "source": "your_games",
-            "win_swing": round(swing, 1), "better_move_san": move.get("better_move_san"),
-            "is_engine_best": move.get("is_engine_best"),
-        })
-
-    prog.attempts += 1
-    prog.failed = True
-    return JSONResponse({
-        "correct": False, "is_complete": False, "can_retry": True, "source": "your_games",
-        "win_swing": round(swing, 1),
-        "refutation_san": move.get("refutation_line_san", []),
-        "refutation_uci": move.get("refutation_line_uci", []),
-    })
 
 
 @router.post("/puzzle/move")
@@ -248,48 +139,8 @@ def puzzle_move(body: MoveBody) -> JSONResponse:
     if prog is None or prog.id != body.id:
         return JSONResponse({"error": "No active puzzle (load one first)."}, status_code=409)
 
-    if prog.puzzle.get("source") == "your_games":
-        return _mistake_move(prog, body.uci)
-
-    result = puzzles_mod.validate_step(prog.puzzle, prog.ply_index, body.uci)
-    moves = prog.puzzle.get("moves", [])
-    # Remember what was tried (and from where) so the coach can analyse it, engine-grounded.
-    prog.tried.append({
-        "uci": body.uci,
-        "fen_before": puzzles_mod.position_fen(prog.puzzle, prog.ply_index),
-        "correct": result["correct"],
-        "ply_index": prog.ply_index,
-    })
-
-    if not result["correct"]:
-        prog.attempts += 1
-        summary = None
-        # The first wrong move costs the rating (Lichess-style), but we do NOT reveal the solution:
-        # the user can keep trying, or press "Show solution". So no expected/solution in the response.
-        if not prog.scored:
-            prog.failed = True
-            summary = _score_attempt(prog, score=0.0, hinted_or_given=False)
-        return JSONResponse({"correct": False, "is_complete": False, "can_retry": True, "rating": summary})
-
-    if result["is_complete"]:
-        prog.finished = True
-        summary = None
-        if not prog.scored:
-            solved_clean = not prog.failed and prog.hints_used == 0
-            summary = _score_attempt(
-                prog,
-                score=1.0 if solved_clean else 0.0,
-                hinted_or_given=prog.hints_used > 0,
-            )
-        return JSONResponse({"correct": True, "is_complete": True, "rating": summary})
-
-    # Correct but more to come: skip past the solver move + the forced opponent reply.
-    prog.ply_index += 2
-    return JSONResponse({
-        "correct": True,
-        "is_complete": False,
-        "opponent_reply_uci": result.get("opponent_reply_uci"),
-    })
+    # The solution is never sent on a miss: the user can keep trying, or press "Show solution".
+    return JSONResponse(puzzle_flow.play(prog, [body.uci]))
 
 
 class PuzzleIdBody(BaseModel):
@@ -348,7 +199,7 @@ def puzzle_giveup(body: PuzzleIdBody) -> JSONResponse:
 
     if not prog.scored:
         prog.failed = True
-        _score_attempt(prog, score=0.0, hinted_or_given=True)
+        puzzle_flow.score_attempt(prog, score=0.0, hinted_or_given=True)
     prog.finished = True
     moves = prog.puzzle.get("moves", [])
     return JSONResponse({
@@ -402,7 +253,6 @@ def puzzle_current() -> JSONResponse:
             "themes": p.get("motifs", []),
             "your_rating": int(round(state["rating"])),
             "failed": prog.failed,
-            "hinted": prog.hints_used > 0,
             "played_uci": p.get("played_uci"),
             "played_san": p.get("played_san"),
             "game_url": p.get("game_url"),
@@ -427,14 +277,13 @@ def puzzle_current() -> JSONResponse:
         "rating": int(round(float(p.get("rating", 1500)))),
         "your_rating": int(round(state["rating"])),
         "failed": prog.failed,
-        "hinted": prog.hints_used > 0,
         "game_url": p.get("game_url"),
     })
 
 
 class ExplainBody(BaseModel):
     id: str
-    outcome: str  # solved_first_try | solved_with_hints | failed
+    outcome: str  # as named by puzzle_flow.play
     your_move: str | None = None
 
 
@@ -448,25 +297,22 @@ def puzzle_explain(body: ExplainBody) -> JSONResponse:
     puzzle = prog.puzzle if in_session else puzzles_mod.get_puzzle(body.id)
     if not puzzle:
         return JSONResponse({"error": "Unknown puzzle."}, status_code=404)
-    tried = prog.tried if in_session else None
+    # A Storm puzzle comes with the move that was played. The trainer may have the same puzzle.
+    tried = prog.tried if in_session and not body.your_move else None
     try:
-        result = claude_bridge.explain_puzzle(
+        result = ai_coach.explain_puzzle(
             puzzle, body.outcome, your_move=body.your_move, tried=tried
         )
-    except claude_bridge.ChatError as exc:
+    except ai.ChatError as exc:
         return JSONResponse({"error": str(exc)}, status_code=503)
     # The position the follow-up chat should ground on: the solve position (mistake puzzles have
     # no forced line, so `fen` is it). `session_id` lets the chat thread onto this explanation.
     chat_fen = puzzle.get("solve_fen") or puzzle.get("fen")
-    return JSONResponse({
-        "answer": result.get("answer", ""),
-        "session_id": result.get("session_id"),
-        "chat_fen": chat_fen,
-    })
+    return JSONResponse({**result, "chat_fen": chat_fen})
 
 
 # --- Puzzle storm (timed rush, P4) --------------------------------------------------------------
-# Unrated: reuses the tactic selection + shared session but never touches Glicko. All best-effort.
+# Unrated: reuses the tactic selection but never touches Glicko. All best-effort.
 
 
 @router.post("/puzzle/storm/start")
@@ -500,18 +346,6 @@ def storm_next() -> JSONResponse:
         return _disabled()
     state = puzzle_rating.load_state()
     return JSONResponse(puzzle_storm.next_puzzle(state))
-
-
-@router.get("/puzzle/storm/state")
-def storm_state() -> JSONResponse:
-    """The live storm scoreboard + personal bests (for the timer/scoreboard + a between-runs card)."""
-    if not config.PUZZLES_ENABLED:
-        return _disabled()
-    state = puzzle_rating.load_state()
-    view = puzzle_storm.state_view()
-    view["high"] = state.get("storm_high", 0)
-    view["best_combo_ever"] = state.get("storm_best_combo", 0)
-    return JSONResponse(view)
 
 
 @router.get("/puzzle/storm/review")
@@ -551,10 +385,10 @@ def puzzle_solution(id: str) -> JSONResponse:
 
 @router.post("/puzzle/storm/summary")
 def storm_summary() -> JSONResponse:
-    """One Claude-written recap of the just-finished run: the recurring weak themes across misses."""
+    """One AI-written recap of the just-finished run: the recurring weak themes across misses."""
     if not config.PUZZLES_ENABLED:
         return _disabled()
-    if not _has_llm():
+    if not ai.available():
         return JSONResponse(
             {"error": "The AI coach is unavailable (no `claude` CLI or local model)."},
             status_code=503,
@@ -563,10 +397,10 @@ def storm_summary() -> JSONResponse:
     if run is None or not run.log:
         return JSONResponse({"error": "No finished run to summarize."}, status_code=404)
     try:
-        result = claude_bridge.summarize_storm_run(run.log)
-    except claude_bridge.ChatError as exc:
+        answer = ai_coach.summarize_storm_run(run.log)
+    except ai.ChatError as exc:
         return JSONResponse({"error": str(exc)}, status_code=503)
-    return JSONResponse({"answer": result.get("answer", ""), "session_id": result.get("session_id")})
+    return JSONResponse({"answer": answer})
 
 
 @router.post("/puzzle/storm/end")

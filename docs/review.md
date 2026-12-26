@@ -28,6 +28,9 @@ White. The bar's physical orientation follows the board.
    Changing the reviewed side can therefore change labels. Neither person's
    Elo determines the accuracy or the game-rating calculation.
 
+A review asked for at another skill level (from the terminal, or as the third argument of
+`scripts/run_web.py`) is a trial: it is shown but never saved, and counts in no statistics.
+
 [ChessRank](https://chessrank.org/blog/how-chess-accuracy-is-calculated) also
 blends means. Its opening evaluations, move calibration and exact weights differ.
 This implementation is local and makes no call to an external grading service.
@@ -67,8 +70,10 @@ The engine comes from the user's configured executable. To use
 select its extracted binary in **Settings → Engine & AI → Stockfish path**.
 The stand-alone installer retains its original engine pins.
 
-The cache checks the scoring version, PGN, depth, engine path and timestamp, hash,
-threads and sensitivity. A review saved before this scoring update is rescored from its
+The board opens a saved review whatever settings it was made with, until you choose
+**Reanalyze at current settings**. That button, the terminal and the script below run the
+engine only if the depth, engine path and timestamp, hash, threads or skill level changed
+since. From the terminal you can also ask for a fresh analysis. A review saved before this scoring update is rescored from its
 saved win chances when you open it. That takes no engine time and keeps its AI summary,
 but the opponent's engine lines and **!!** marks only appear after **Reanalyze at current
 settings**. Reanalyzing keeps the AI summary too; its text may quote the old accuracy.
@@ -83,7 +88,7 @@ as the launcher. This may take a while. It does not call an AI provider.
 
 ## Verification
 
-Run `uv run --extra dev pytest`. For manual checks, open a completed game, compare
+Run `uv run --extra dev pytest`; the README also describes the Node and browser tests. For manual checks, open a completed game, compare
 the two player scores, step through a mistake, flip the board, try an alternative,
 and return to the game. Check the game list with two games played on the same day
 and imported in reverse order. Test desktop and phone layouts, the personal puzzle

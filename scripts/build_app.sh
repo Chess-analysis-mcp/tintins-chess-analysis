@@ -7,10 +7,11 @@
 # Produces  dist/Tintin's AI Chess Analysis.app  — drag it to /Applications and double-click.
 #
 # This is "Option A": a thin wrapper bundle. The .app embeds a read-only copy of the project
-# under Contents/Resources/repo and ships a launcher that, on first run, installs uv + Stockfish
-# (idempotent), builds the Python environment in a WRITABLE support dir (so the bundle itself
-# stays immutable), then serves the board in app mode. Closing the browser tab quits it
-# (app-liveness watchdog), exactly like the .command launcher.
+# under Contents/Resources/repo and ships a launcher that, on first run, installs uv, builds the
+# Python environment in a WRITABLE support dir (so the bundle itself stays immutable) and gets
+# Stockfish, with the steps install.sh uses (scripts/setup_steps.sh). It then serves the board in
+# app mode. Closing the browser tab quits it (app-liveness watchdog), exactly like the .command
+# launcher.
 #
 # Not self-contained like a PyInstaller build: it still needs the network on first run to fetch
 # uv + Python + Stockfish, and the in-browser chat still needs the user's own `claude` CLI.
@@ -63,26 +64,14 @@ if [ -e "$APP" ]; then
 fi
 mkdir -p "$MACOS" "$RES" "$REPO_IN_APP"
 
-# 2) Copy the project in, excluding dev/local/generated junk. ---------------------------
-# We need: server/, frontend/, scripts/, pyproject.toml, uv.lock. We deliberately drop the
-# venv, git, caches, local data, and the dist dir we're writing into.
+# 2) Copy in what the app runs, leaving out anything git ignores (private notes, caches). ------
+# Uncommitted changes are included.
 info "Copying project into the bundle…"
-rsync -a \
-  --exclude '.git/' \
-  --exclude '.venv/' \
-  --exclude 'venv/' \
-  --exclude '.chess-review/' \
-  --exclude '.pytest_cache/' \
-  --exclude '.mypy_cache/' \
-  --exclude '.ruff_cache/' \
-  --exclude '__pycache__/' \
-  --exclude '*.py[cod]' \
-  --exclude '.DS_Store' \
-  --exclude '.claude/' \
-  --exclude 'dist/' \
-  --exclude 'node_modules/' \
-  --exclude "$APP_NAME.app/" \
-  "$REPO_ROOT"/ "$REPO_IN_APP"/
+git ls-files -z --cached --others --exclude-standard -- server frontend scripts pyproject.toml uv.lock LICENSE \
+  | while IFS= read -r -d '' FILE; do if [ -e "$FILE" ]; then printf '%s\0' "$FILE"; fi; done \
+  | rsync -a --from0 --files-from=- "$REPO_ROOT"/ "$REPO_IN_APP"/
+# The in-browser chat needs this one, but a local copy can hold a username and Lichess token.
+git show HEAD:.mcp.json > "$REPO_IN_APP/.mcp.json"
 ok "Project copied"
 
 # 3) Info.plist. -----------------------------------------------------------------------
@@ -193,62 +182,8 @@ die() {  # show a native error dialog, then exit non-zero
   exit 1
 }
 
-# Report install progress to the browser loading splash (see frontend/loading.html). The splash
-# re-loads a sibling progress.js as a <script> and moves its bar; here we just rewrite that file
-# atomically (tmp+mv). A no-op until CHESS_INSTALL_PROGRESS is set below.
-progress() {
-  [ -n "${CHESS_INSTALL_PROGRESS:-}" ] || return 0
-  local pct="$1" step="${2:-}"
-  step="${step//\\/\\\\}"; step="${step//\"/\\\"}"
-  { printf 'window.__setInstallProgress && window.__setInstallProgress({ pct: %s, step: "%s" });\n' \
-      "$pct" "$step" > "$CHESS_INSTALL_PROGRESS.tmp" \
-    && mv -f "$CHESS_INSTALL_PROGRESS.tmp" "$CHESS_INSTALL_PROGRESS"; } 2>/dev/null || true
-}
-
-# Download the official static Stockfish straight from GitHub (no Homebrew needed) into $1, picking
-# the build for this CPU and falling back to a more compatible one if it won't run. Returns non-zero
-# on failure. curl-downloaded binaries aren't quarantined, so they run without a Gatekeeper prompt.
-download_stockfish() {
-  local dest="$1" arch tag tmp asset member expected
-  arch="$(uname -m)"
-  # A GUI-launched .app can run translated under Rosetta 2 on Apple Silicon, where `uname -m` lies
-  # "x86_64" and we'd fetch the slow Intel build. Trust the hardware capability instead.
-  if [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = "1" ]; then arch="arm64"; fi
-  tag="sf_18"
-  local candidates=()
-  if [ "$arch" = "arm64" ]; then
-    candidates=( "stockfish-macos-m1-apple-silicon" )
-  elif sysctl -n machdep.cpu.leaf7_features 2>/dev/null | grep -q AVX2; then
-    candidates=( "stockfish-macos-x86-64-avx2" "stockfish-macos-x86-64-sse41-popcnt" "stockfish-macos-x86-64" )
-  else
-    candidates=( "stockfish-macos-x86-64-sse41-popcnt" "stockfish-macos-x86-64" )
-  fi
-  mkdir -p "$(dirname "$dest")"
-  for asset in "${candidates[@]}"; do
-    member="stockfish/$asset"
-    tmp="$(mktemp -d)"
-    echo "Fetching $asset ($tag)…"
-    # Verify the download against the pinned SHA-256 (scripts/stockfish_sha256.txt) BEFORE extracting
-    # it; a missing pin or a mismatch skips this asset (fails closed).
-    expected="$(awk -v f="$asset.tar" '$2 == f { print $1 }' "$REPO/scripts/stockfish_sha256.txt" 2>/dev/null)"
-    if curl -fsSL -o "$tmp/sf.tar" "https://github.com/official-stockfish/Stockfish/releases/download/$tag/$asset.tar" \
-       && [ -n "$expected" ] \
-       && [ "$(shasum -a 256 "$tmp/sf.tar" | awk '{print $1}')" = "$expected" ] \
-       && tar -xf "$tmp/sf.tar" -C "$tmp" "$member" 2>/dev/null \
-       && mv -f "$tmp/$member" "$dest" 2>/dev/null; then
-      chmod +x "$dest"; rm -rf "$tmp"
-      # Confirm this build actually runs on this CPU (an over-aggressive variant would crash).
-      if printf 'uci\nquit\n' | "$dest" 2>/dev/null | grep -q "uciok"; then
-        return 0
-      fi
-      echo "$asset didn't run on this CPU — trying a more compatible build…"
-      rm -f "$dest"
-    else
-      rm -rf "$tmp"
-    fi
-  done
-  return 1
-}
+# progress, ensure_uv, use_native_python and ensure_stockfish, shared with install.sh.
+. "$REPO/scripts/setup_steps.sh"
 
 # Already running? Just (re)open the browser and stop — don't start a second server.
 if curl -fsS "${URL}/api/app-config" >/dev/null 2>&1; then
@@ -276,85 +211,36 @@ echo "Opening loading splash: $SPLASH"
 open "$SPLASH" || true
 progress 5 "Preparing setup…"
 
+cd "$REPO"
+export CHESS_DATA_DIR="$DATA_DIR"            # also where a downloaded Stockfish goes
+export UV_PROJECT_ENVIRONMENT="$ENV_DIR"     # the Python environment, NOT inside the bundle
+export PYTHONPYCACHEPREFIX="$SUPPORT/pycache" # .pyc files: quicker starts, nothing in the bundle
+
 # 1) uv — manages Python + deps (self-contained; no pre-existing Python needed).
-if ! command -v uv >/dev/null 2>&1; then
-  progress 8 "Installing the package manager (uv)…"
-  echo "Installing uv…"
-  # Pinned uv installer, verified before it runs (see install.sh). Bump version + hash together.
-  UV_VERSION="0.12.20"
-  UV_INSTALLER_SHA256="9d229407e2263bde4dcab27eca4aa0886fda54dbcd3da81c8e54d17bbe3fd7bc"
-  UV_TMP="$(mktemp)"
-  { curl -LsSf -o "$UV_TMP" "https://astral.sh/uv/$UV_VERSION/install.sh" \
-    && [ "$(shasum -a 256 "$UV_TMP" | awk '{print $1}')" = "$UV_INSTALLER_SHA256" ] \
-    && sh "$UV_TMP"; } \
-    || { rm -f "$UV_TMP"; die "Could not install 'uv' (download failed or checksum mismatch). Check your internet connection and open the app again."; }
-  rm -f "$UV_TMP"
-  export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
-fi
-command -v uv >/dev/null 2>&1 || die "'uv' was installed but isn't on PATH. Open a Terminal, run: curl -LsSf https://astral.sh/uv/0.12.20/install.sh | sh"
-progress 20 "Package manager ready"
+ensure_uv || die "Could not install 'uv'. Check your internet connection and open the app again."
 
-# 2) Stockfish — the chess engine (not a pip package). Prefer a system install / Homebrew; on a
-#    clean Mac with neither, download the official static binary from GitHub (no Homebrew needed)
-#    into the data dir. That path is exported as STOCKFISH_PATH *and* auto-detected by the app (it
-#    lives under CHESS_DATA_DIR — see config._managed_stockfish_path), so it's found with zero config.
-SF_MANAGED="$DATA_DIR/engine/stockfish"
-progress 22 "Setting up the chess engine (Stockfish)…"
-if command -v stockfish >/dev/null 2>&1; then
-  echo "Stockfish found on PATH: $(command -v stockfish)"
-elif [ -x "$SF_MANAGED" ]; then
-  echo "Using previously downloaded Stockfish: $SF_MANAGED"
-  export STOCKFISH_PATH="$SF_MANAGED"
-elif command -v brew >/dev/null 2>&1; then
-  echo "Installing Stockfish via Homebrew…"
-  # A GUI-launched .app can run translated under Rosetta 2 on Apple Silicon; the native
-  # /opt/homebrew brew then refuses ("Cannot install under Rosetta 2 in ARM default prefix").
-  # Re-exec brew natively with `arch -arm64` when the hardware is arm64 and brew is the ARM-prefix
-  # build. (Don't force arm64 on an Intel-prefix brew in /usr/local — that binary has no arm64 slice.)
-  BREW_ARCH=""
-  if [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = "1" ] && \
-     [ "$(brew --prefix 2>/dev/null)" = "/opt/homebrew" ]; then
-    BREW_ARCH="arch -arm64"
-  fi
-  $BREW_ARCH brew install stockfish || die "Could not install Stockfish via Homebrew. See $LOG."
-else
-  echo "No Stockfish and no Homebrew — downloading Stockfish…"
-  download_stockfish "$SF_MANAGED" \
-    || die "Could not download Stockfish. Check your internet connection and reopen the app, or install it from https://stockfishchess.org/download/."
-  export STOCKFISH_PATH="$SF_MANAGED"
-  echo "Stockfish ready: $SF_MANAGED"
-fi
-
-# 3) Build the Python environment in the writable support dir (NOT inside the bundle).
-export UV_PROJECT_ENVIRONMENT="$ENV_DIR"
-# On Apple Silicon, pin a native arm64 Python even if uv itself is an Intel build (installed by an
-# earlier Rosetta launch), and drop an env a previous Rosetta run built with an Intel Python.
-if [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = "1" ]; then
-  export UV_PYTHON="cpython-3.13-macos-aarch64"
-  if [ -e "$ENV_DIR/bin/python" ] && ! file -bL "$ENV_DIR/bin/python" | grep -q arm64; then
-    echo "Removing an Intel (x86_64) Python env left by a Rosetta launch: $ENV_DIR"
-    rm -rf "$ENV_DIR"
-  fi
-fi
-progress 45 "Downloading Python & dependencies (largest step)…"
+# 2) The Python environment.
+use_native_python "$ENV_DIR"
+progress 25 "Downloading Python & dependencies (largest step)…"
 echo "Syncing Python environment into $ENV_DIR …"
 # --no-install-project: install only the locked DEPENDENCIES, not the project package itself.
 #   run_web.py imports server.* via sys.path, so the package never needs building/installing — and
 #   skipping it means uv writes NOTHING inside the (read-only, App-Management-protected) bundle.
 # --frozen: never touch uv.lock (which lives in the read-only bundle).
-( cd "$REPO" && uv sync --frozen --no-install-project ) \
-  || die "Could not set up the Python environment. See $LOG."
+uv sync --frozen --no-install-project || die "Could not set up the Python environment. See $LOG."
+
+# 3) Stockfish — the chess engine (not a pip package). Once downloaded, skip the step: it would test
+#    the engine by running it, which slows every start by about two seconds.
+[ -x "$DATA_DIR/engine/stockfish" ] || ensure_stockfish "$ENV_DIR/bin/python" \
+  || die "Could not download Stockfish. Check your internet connection and reopen the app, or install it from https://stockfishchess.org/download/."
 progress 96 "Starting the board…"
 
 # 4) Serve the board in app mode. Run the venv's python directly (no terminal, shallow process
 #    tree) so closing the browser tab — or quitting the app — stops the server cleanly.
 export CHESS_APP_MODE=1
 export CHESS_APP_BUNDLE=1          # read-only bundle → update-check offers a download, not self-update
-export CHESS_DATA_DIR="$DATA_DIR"
 export CHESS_WEB_OPEN=0            # the splash tab opened above redirects itself — don't open another
-export PYTHONDONTWRITEBYTECODE=1   # don't try to write .pyc into the read-only bundle
 echo "Starting board at ${URL}"
-cd "$REPO"
 exec "$ENV_DIR/bin/python" "$REPO/scripts/run_web.py" --serve
 LAUNCHER
 chmod +x "$MACOS/launcher"

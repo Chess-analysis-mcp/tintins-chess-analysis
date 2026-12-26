@@ -8,7 +8,7 @@ touch the Glicko rating) and spaced-repetition gated.
 
 Engine-free here: candidates come straight from the stored history records (each flagged mistake
 already carries `fen_before`, the played + best move, the win% drop, and motif tags). Only the move
-the user *submits* is evaluated live, by `routes_puzzles` via `lines.engine_line`. Best-effort: any
+the user *submits* is evaluated live, by `puzzle_flow` via `lines.engine_line`. Best-effort: any
 failure just yields no puzzle, never an exception into the board.
 """
 from __future__ import annotations
@@ -22,6 +22,7 @@ import chess.pgn
 
 from . import history
 from . import puzzle_rating
+from .puzzles import board_can_play
 
 # A position retires from the queue after this many clean solves; a failure resets it (resurface).
 _RETIRE_SUCCESSES = 2
@@ -86,7 +87,7 @@ def _candidate_mistakes(data_dir: Optional[str] = None) -> list[dict]:
         accept_swing = float(thresholds[0]) if thresholds else _DEFAULT_ACCEPT_SWING
         for m in rec.get("mistakes", []) or []:
             fen = m.get("fen_before")
-            if not fen or not m.get("uci"):
+            if not fen or not m.get("uci") or not board_can_play([m.get("best_uci") or ""]):
                 continue
             ply = m.get("ply")
             out.append({
@@ -194,7 +195,7 @@ def next_mistake_puzzle(state: dict, data_dir: Optional[str] = None) -> Optional
     swings = sorted(c["win_drop"] for c in candidates)
     target = _percentile(swings, _target_percentile(skill))
 
-    # Each `_is_recurring` check rebuilds the profile from the whole history, so ask once per
+    # Each `is_recurring` check rebuilds the profile from the whole history, so ask once per
     # distinct motif (a handful) rather than once per candidate (hundreds).
     recurring_by_motif: dict[str, bool] = {}
 
@@ -222,7 +223,7 @@ def _recurring(
     try:
         for mo in motifs or []:
             if mo not in memo:
-                memo[mo] = history._is_recurring(mo, data_dir)
+                memo[mo] = history.is_recurring(mo, data_dir)
             if memo[mo]:
                 return True
         return False

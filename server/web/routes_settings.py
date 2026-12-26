@@ -12,9 +12,10 @@ from typing import Literal
 import httpx
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import create_model
 
 from server import config
+from server.core import ai
 from server.core import codex_cli
 from server.core import engine
 from server.core import settings as settings_mod
@@ -36,38 +37,10 @@ _PROBE_TIMEOUT = httpx.Timeout(3.0, connect=1.5)
 _CONNECT_ERRORS = (httpx.ConnectError, httpx.ConnectTimeout)
 
 
-class SettingsPatch(BaseModel):
-    username: str | None = None
-    chesscom_username: str | None = None
-    chesscom_sync: bool | None = None
-    chesscom_sync_max: str | None = None
-    aliases: str | None = None
-    lichess_token: str | None = None
-    profile_recent: str | None = None
-    profile_lifetime: str | None = None
-    player_elo: str | None = None
-    stockfish_path: str | None = None
-    sweep_depth: Literal[14, 16, 18, 20] | None = None
-    coach_ai_auto: bool | None = None
-    coach_ai_persist: bool | None = None
-    show_game_rating: bool | None = None
-    personalize_history: bool | None = None
-    puzzle_animations: bool | None = None
-    puzzle_auto_advance: bool | None = None
-    puzzle_mistake_interleave: bool | None = None
-    local_llm_base_url: str | None = None
-    local_llm_model: str | None = None
-    local_llm_api_key: str | None = None
-    local_llm_api_key_header: str | None = None
-    anthropic_api_key: str | None = None
-    anthropic_model: str | None = None
-    codex_enabled: bool | None = None
-    codex_model: str | None = None
-    web_host: str | None = None
-
-
-def _stockfish_ok(path: str) -> bool:
-    return bool(shutil.which(config.clean_path(path)))
+# What POST /settings accepts: every field optional, on/off settings as booleans and the rest as text.
+_FIELD_TYPES = {k: bool if s.parse is bool else str for k, s in settings_mod.SETTINGS.items()}
+_FIELD_TYPES["sweep_depth"] = Literal[settings_mod.SWEEP_DEPTHS]
+SettingsPatch = create_model("SettingsPatch", **{k: (t | None, None) for k, t in _FIELD_TYPES.items()})
 
 
 @router.get("/settings")
@@ -78,19 +51,17 @@ def get_settings(request: Request) -> dict:
     hidden = [] if is_local_client(request) else settings_mod.redact(eff)
     return {
         "settings": eff,
-        "stockfish_ok": _stockfish_ok(eff["stockfish_path"]),
+        "stockfish_ok": bool(config.find_stockfish(eff["stockfish_path"])),
         "data_dir": config.DATA_DIR,
         "web_port": config.WEB_PORT,
         "current_version": config.APP_VERSION,  # shown on the Settings -> About tab
         "lan_ip": config.lan_ip(),  # for the network-access hint ("on your phone, open http://...")
         "secrets_hidden": hidden,  # which credential fields were withheld from this client
-        # Kept as individual flags too: the frontend reads these to label the blank fields
-        # ("saved (hidden on other devices)") rather than looking like the value was lost.
-        "lichess_token_hidden": "lichess_token" in hidden,
-        "local_llm_api_key_hidden": "local_llm_api_key" in hidden,
-        "anthropic_api_key_hidden": "anthropic_api_key" in hidden,
+        # The same as one flag per credential: {"lichess_token_hidden": true, ...}
+        **{f"{key}_hidden": key in hidden for key in settings_mod.SECRET_KEYS},
         # {installed, logged_in} for the ChatGPT (Codex CLI) field's status line.
         "codex": codex_cli.login_status(),
+        "ai_options": ai.options(),  # in order of precedence, for the "Now using" line
     }
 
 
@@ -207,8 +178,8 @@ def post_settings(patch: SettingsPatch, request: Request) -> JSONResponse:
     # wipe them. Clearing a key stays possible from the machine running the app.
     if not local_client:
         for secret in settings_mod.SECRET_KEYS:
-            if data.get(secret) == "":
-                del data[secret]
+            if not data.get(secret, "").strip():
+                data.pop(secret, None)
 
     # Settings that route data/credentials or choose what runs here can only change from this
     # computer. Resending the current value (the form posts every field) is fine.
@@ -241,7 +212,7 @@ def post_settings(patch: SettingsPatch, request: Request) -> JSONResponse:
     # machine with no Stockfish yet that would block saving any other setting.
     new_path = config.clean_path(data.get("stockfish_path"))
     path_changed = bool(new_path) and (shutil.which(new_path) or new_path) != config.STOCKFISH_PATH
-    if path_changed and not _stockfish_ok(new_path):
+    if path_changed and not config.find_stockfish(new_path):
         return JSONResponse(
             {"error": f"Stockfish not found or not executable at '{new_path}'."}, status_code=400
         )
@@ -253,7 +224,7 @@ def post_settings(patch: SettingsPatch, request: Request) -> JSONResponse:
             engine.restart()
         except Exception:  # pragma: no cover - defensive; next analysis would surface a real error
             pass
-    stockfish_ok = _stockfish_ok(eff["stockfish_path"])
+    stockfish_ok = bool(config.find_stockfish(eff["stockfish_path"]))
     # The response echoes the new effective settings, so it needs the same redaction as GET: saving
     # any unrelated field from a phone must not hand that phone the stored API keys.
     hidden = [] if local_client else settings_mod.redact(eff)

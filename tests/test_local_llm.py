@@ -1,6 +1,6 @@
 """Tests for the direct-HTTP local-LLM client (network mocked — never hits a real server).
 
-Also covers that `claude_bridge` routes to the local client (and never spawns `claude`) when a
+Also covers that `ai_coach` routes to the local client (and never spawns `claude`) when a
 local-LLM URL is configured.
 """
 from __future__ import annotations
@@ -8,8 +8,8 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from server import claude_bridge, config
-from server.core import local_llm
+from server import ai_coach, config
+from server.core import ai, claude_cli, local_llm
 
 
 class _FakeResponse:
@@ -290,51 +290,49 @@ def test_403_without_key_suggests_adding_one(local_on, captured):
         local_llm.complete("q")
 
 
-# --- claude_bridge routing -----------------------------------------------------------------------
+# --- ai_coach routing -----------------------------------------------------------------------
 
 
 def test_ask_routes_to_local_and_never_spawns_claude(local_on, monkeypatch):
     """With a local URL set, ask() uses the local client and does NOT shell out to `claude`."""
     # Keep the engine/session/profile out of it — we're only testing routing.
-    monkeypatch.setattr(claude_bridge, "_engine_facts", lambda *a, **k: None)
-    monkeypatch.setattr(claude_bridge, "_speed_context", lambda: None)
-    monkeypatch.setattr(claude_bridge, "_profile_facts", lambda: None)
+    monkeypatch.setattr(ai_coach, "_engine_facts", lambda *a, **k: None)
+    monkeypatch.setattr(ai_coach, "_profile_facts", lambda: None)
 
     def boom(*a, **k):  # subprocess must never be called on the local path
-        raise AssertionError("claude_bridge.ask spawned a subprocess in local mode")
+        raise AssertionError("ai_coach.ask spawned a subprocess in local mode")
 
-    monkeypatch.setattr(claude_bridge.subprocess, "run", boom)
+    monkeypatch.setattr(claude_cli.subprocess, "run", boom)
     monkeypatch.setattr(
-        claude_bridge.local_llm,
+        ai_coach.local_llm,
         "chat",
         lambda prompt, session_id=None, timeout=600: {"answer": "local says hi", "session_id": "s1"},
     )
 
-    res = claude_bridge.ask("what now?", fen="8/8/8/8/8/8/8/K6k w - - 0 1")
+    res = ai_coach.ask("what now?", fen="8/8/8/8/8/8/8/K6k w - - 0 1")
     assert res == {"answer": "local says hi", "session_id": "s1"}
 
 
 def test_coach_routes_to_local(local_on, monkeypatch):
-    monkeypatch.setattr(claude_bridge, "_profile_facts", lambda: None)
-    monkeypatch.setattr(claude_bridge, "_game_facts", lambda sess: "FACTS")
+    monkeypatch.setattr(ai_coach, "_profile_facts", lambda: None)
+    monkeypatch.setattr(ai_coach, "_game_facts", lambda sess: "FACTS")
 
     def boom(*a, **k):
         raise AssertionError("coach_summary_ai spawned a subprocess in local mode")
 
-    monkeypatch.setattr(claude_bridge.subprocess, "run", boom)
-    monkeypatch.setattr(claude_bridge.local_llm, "complete", lambda prompt, timeout=600: "SUMMARY")
+    monkeypatch.setattr(claude_cli.subprocess, "run", boom)
+    monkeypatch.setattr(ai_coach.local_llm, "complete", lambda prompt, timeout=600: "SUMMARY")
 
-    assert claude_bridge.coach_summary_ai(object()) == "SUMMARY"
+    assert ai_coach.coach_summary_ai(object()) == "SUMMARY"
 
 
 def test_local_error_becomes_chat_error(local_on, monkeypatch):
-    monkeypatch.setattr(claude_bridge, "_engine_facts", lambda *a, **k: None)
-    monkeypatch.setattr(claude_bridge, "_speed_context", lambda: None)
-    monkeypatch.setattr(claude_bridge, "_profile_facts", lambda: None)
+    monkeypatch.setattr(ai_coach, "_engine_facts", lambda *a, **k: None)
+    monkeypatch.setattr(ai_coach, "_profile_facts", lambda: None)
 
     def raise_local(*a, **k):
-        raise claude_bridge.local_llm.LocalLLMError("server down")
+        raise ai_coach.local_llm.LocalLLMError("server down")
 
-    monkeypatch.setattr(claude_bridge.local_llm, "chat", raise_local)
-    with pytest.raises(claude_bridge.ChatError, match="server down"):
-        claude_bridge.ask("q", fen="8/8/8/8/8/8/8/K6k w - - 0 1")
+    monkeypatch.setattr(ai_coach.local_llm, "chat", raise_local)
+    with pytest.raises(ai.ChatError, match="server down"):
+        ai_coach.ask("q", fen="8/8/8/8/8/8/8/K6k w - - 0 1")

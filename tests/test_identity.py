@@ -6,8 +6,8 @@ from __future__ import annotations
 import pytest
 
 from server import config
-from server.core import history
-from server.core.game_analysis import resolve_player
+from server.core import history, identity
+from server.core.identity import resolve_player
 
 
 @pytest.fixture(autouse=True)
@@ -30,7 +30,7 @@ def _add(handle, side="white", site="https://www.chess.com/game/1", game_id=None
         "Black": handle if side == "black" else "opp",
         "Site": site,
     }
-    pid, platform, name = history.resolve_identity(headers, side)
+    pid, platform, name = identity.resolve_identity(headers, side)
     rec = {
         "game_id": game_id or f"g{len(history.load_records())}",
         "reviewed_side": side,
@@ -48,7 +48,7 @@ def _add(handle, side="white", site="https://www.chess.com/game/1", game_id=None
 
 def test_capitalised_username_is_stored_lowercase_and_profiled():
     _set_user(chesscom="DJH_24")
-    assert _add("DJH_24") == "djh_24" == history.my_player_id()
+    assert _add("DJH_24") == "djh_24" == identity.my_player_id()
     assert history.get_my_profile()["games_analyzed"] == 1
     assert history.get_my_profile()["display_name"] == "DJH_24"  # real capitalisation shown
 
@@ -63,7 +63,7 @@ def test_old_records_with_original_capitalisation_still_count():
 
 def test_uploaded_second_account_shares_one_player_id():
     _set_user(chesscom="DJH_24")
-    history.ensure_self_alias("AltAcct", "chesscom")
+    identity.ensure_self_alias("AltAcct", "chesscom")
     _add("DJH_24")
     _add("AltAcct")
     assert history.list_players() == ["djh_24"]
@@ -72,12 +72,12 @@ def test_uploaded_second_account_shares_one_player_id():
 
 def test_legacy_me_games_stay_mine_after_setting_a_username():
     # Paste-only user uploads an export (handle filed under "me"), then sets a different username.
-    history.ensure_self_alias("PasteGuy", "chesscom")
+    identity.ensure_self_alias("PasteGuy", "chesscom")
     _add("PasteGuy")
     _set_user(lichess="LiHandle")
     _add("PasteGuy")  # a new game from the uploaded account
     _add("LiHandle", site="https://lichess.org/abc")
-    assert [history.is_my_record(r) for r in history.load_records()] == [True, True, True]
+    assert len(history.my_records()) == 3
     assert history.get_my_profile()["games_analyzed"] == 3
 
 
@@ -97,19 +97,19 @@ def test_no_username_means_whole_history_is_mine():
 
 
 def test_auto_side_uses_handles_learned_from_uploads():
-    history.ensure_self_alias("PasteGuy", "chesscom")
+    identity.ensure_self_alias("PasteGuy", "chesscom")
     assert resolve_player({"White": "x", "Black": "PasteGuy"}, "auto") == "black"
     _set_user(lichess="LiHandle")  # still recognised after a username is set
     assert resolve_player({"White": "x", "Black": "PasteGuy"}, "auto") == "black"
 
 
 def test_my_profile_is_independent_of_the_open_game(monkeypatch):
-    from server import claude_bridge
+    from server import ai_coach
     from server.core import puzzles
 
     calls = []
     monkeypatch.setattr(history, "get_profile", lambda *a, **k: calls.append("session") or {})
     monkeypatch.setattr(history, "get_my_profile", lambda *a, **k: calls.append("mine") or {})
     puzzles.weakness_themes({})
-    claude_bridge._profile_facts()
+    ai_coach._profile_facts()
     assert calls == ["mine", "mine"]

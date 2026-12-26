@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Regenerate scripts/stockfish_sha256.txt for a Stockfish release tag.
 
-Run after bumping ``TAG`` in download_stockfish.py (and ``tag=`` in build_app.sh):
+Run after bumping ``TAG`` in download_stockfish.py:
 
     python scripts/update_stockfish_checksums.py sf_18
 
@@ -57,7 +57,7 @@ def main(argv: list[str]) -> int:
         f"# SHA-256 of the pinned Stockfish release assets (tag: {tag}), sha256sum format.\n"
         "# Trust-on-first-use pins: computed from the official release when this file was generated, so\n"
         "# they detect any LATER tampering/substitution of the download, not a compromise that predates\n"
-        "# the pin. Read by scripts/download_stockfish.py and the launcher in scripts/build_app.sh.\n"
+        "# the pin. Read by scripts/download_stockfish.py.\n"
         f"# Regenerate after bumping the tag:  python scripts/update_stockfish_checksums.py {tag}\n"
     )
     with open(OUT, "w", encoding="utf-8", newline="\n") as fh:

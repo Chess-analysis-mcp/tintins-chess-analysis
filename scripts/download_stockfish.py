@@ -1,17 +1,16 @@
 #!/usr/bin/env python3
 """Download the official static Stockfish from GitHub into the app's managed engine path.
 
-The cross-platform fallback used by ``install.sh`` / ``install.ps1`` (and re-usable anywhere) when
-there's no system Stockfish and no working package manager — the same idea as the macOS ``.app``
-launcher's ``download_stockfish`` (``scripts/build_app.sh``), but for Windows and Linux too. It
-needs **no package manager, no sudo, and no PATH changes**: the binary lands at
-``config._managed_stockfish_path()`` (``<DATA_DIR>/engine/stockfish[.exe]``), which the app
-auto-detects via ``config._resolve_stockfish``.
+Used by ``install.sh`` / ``install.ps1`` and the macOS ``.app`` launcher when there's no Stockfish
+and no working package manager, and by the in-app arm64 fix. It needs **no package manager, no sudo,
+and no PATH changes**: the binary lands at ``config._managed_stockfish_path()``
+(``<DATA_DIR>/engine/stockfish[.exe]``), which the app auto-detects via ``config._resolve_stockfish``.
+With ``--find`` it only looks for an engine, in the same places as the app, and exits 1 if none.
 
-Stdlib-only (urllib / tarfile / zipfile), so it can run with any Python. Picks the build for this
+Needs only the stdlib (urllib / tarfile / zipfile), so it can run with any Python. Picks the build for this
 OS + CPU, downloads, extracts just the engine binary, verifies it actually speaks UCI (an
 over-aggressive CPU variant would crash), and falls back to a more compatible build if not. On
-success it prints the resolved engine path to stdout and exits 0 (also a no-op success when a system
+success it prints the resolved engine path to stdout and exits 0 (also a no-op success when an
 engine already exists); on failure it prints a hint to stderr and exits 1.
 """
 from __future__ import annotations
@@ -19,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import os
 import shutil
+import ssl
 import subprocess
 import sys
 import tarfile
@@ -30,12 +30,12 @@ import zipfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from server import config  # noqa: E402
 
-# Pin the Stockfish release this app is tested against (kept in sync with build_app.sh's `sf_18`).
+# Pin the Stockfish release this app is tested against.
 TAG = "sf_18"
 _BASE = f"https://github.com/official-stockfish/Stockfish/releases/download/{TAG}"
 
-# SHA-256 pins for every asset of TAG (sha256sum format), shared with scripts/build_app.sh. A
-# download whose hash isn't listed or doesn't match is rejected before anything is extracted or run.
+# SHA-256 pins for every asset of TAG (sha256sum format). A download whose hash isn't listed or
+# doesn't match is rejected before anything is extracted or run.
 # Regenerate with scripts/update_stockfish_checksums.py when TAG changes.
 _CHECKSUMS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stockfish_sha256.txt")
 
@@ -159,7 +159,14 @@ def _write_progress(path: str, pct: int, step: str) -> None:
 def _download(url: str, dest_file: str) -> None:
     req = urllib.request.Request(url, headers={"User-Agent": "tintins-chess-analysis"})
     band = _progress_band()
-    with urllib.request.urlopen(req, timeout=180) as resp, open(dest_file, "wb") as out:
+    context = ssl.create_default_context()
+    try:  # a python.org Python on macOS may have no root certificates of its own
+        import certifi
+
+        context.load_verify_locations(certifi.where())
+    except ImportError:
+        pass
+    with urllib.request.urlopen(req, timeout=180, context=context) as resp, open(dest_file, "wb") as out:
         if band is None:
             shutil.copyfileobj(resp, out)
             return
@@ -244,17 +251,15 @@ def main() -> int:
     # wrong-arch) engine already exists — the "swap to the native arm64 build" path.
     force = os.environ.get("CHESS_FORCE_STOCKFISH_DOWNLOAD") == "1"
 
+    dest = config._managed_stockfish_path()
     if not force:
-        # A system engine on PATH already satisfies the app — nothing to download.
-        existing = shutil.which("stockfish")
-        if existing:
+        existing = config.find_stockfish() or config.find_stockfish(dest)
+        # Our own download may have been cut short, so make sure that one runs.
+        if existing and (existing != dest or _runs_uci(dest)):
             print(existing)
             return 0
-
-    dest = config._managed_stockfish_path()
-    if not force and os.path.exists(dest) and _runs_uci(dest):
-        print(dest)  # a previous download is still good
-        return 0
+        if "--find" in sys.argv:
+            return 1
 
     candidates = _candidates()
     if not candidates:

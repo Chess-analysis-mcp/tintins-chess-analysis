@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from server.core import analysis_cache, engine, game_analysis, history, settings
+from server.core import engine, history, reviews, settings
 
 
 def main() -> int:
@@ -17,13 +17,7 @@ def main() -> int:
         for i, row in enumerate(games, 1):
             pgn, side = row["pgn"], row["reviewed_side"]
             try:
-                session = analysis_cache.load(pgn, side)
-                if session is None:
-                    session = game_analysis.analyze_game(pgn, player=side)
-                    analysis_cache.store(session)
-                elif history.has_record(session):
-                    continue
-                history.record_game(session)
+                session = reviews.review(pgn, side)
                 print(f"{i}/{len(games)} reviewed at depth {session.sweep_depth}", flush=True)
             except Exception as exc:
                 failed += 1

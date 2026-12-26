@@ -26,7 +26,7 @@ from typing import Iterable, Optional
 import chess
 
 from .. import config
-from . import puzzle_shards
+from . import history, puzzle_shards
 
 _BASELINE = Path(__file__).resolve().parent.parent / "data" / "puzzles" / "baseline.jsonl.gz"
 
@@ -38,24 +38,25 @@ _MIN_POOL = 12
 _MIN_HISTORY_GAMES = 5  # analysed games before game-motif weaknesses drive selection
 _MIN_PUZZLE_ATTEMPTS = 10  # total puzzle attempts before in-app theme stats drive selection
 
-# Map a game-history motif (history.tag_motifs) onto a puzzle theme tag, so "train my weaknesses"
+# Map a game-history motif (motifs.tag_motifs) onto a puzzle theme tag, so "train my weaknesses"
 # can bias selection toward the tactics the player actually misses in real games. None = no clean
 # puzzle-theme equivalent (e.g. a pawn grab isn't a curated tactic motif).
 # Lichess tags every puzzle with THEME tags, but many are metadata, not trainable skills: the
 # puzzle's length ("oneMove"), where it came from ("master"), the game phase, or the resulting eval
 # ("crushing"). Surfacing "master 0%" or "oneMove 0%" in the "Work on" card is noise — only real
 # tactical/mate motifs are actionable. Everything here is excluded from the weakness card + bias.
-_NON_MOTIF_THEMES: frozenset[str] = frozenset({
+NON_MOTIF_THEMES: frozenset[str] = frozenset({
     "oneMove", "short", "long", "veryLong",          # puzzle length
     "master", "masterVsMaster", "superGM",           # puzzle origin
     "opening", "middlegame", "endgame",              # game phase
+    "rookEndgame", "bishopEndgame", "knightEndgame", "pawnEndgame", "queenEndgame", "queenRookEndgame",
     "crushing", "advantage", "equality", "mate",     # resulting eval / generic goal
 })
 
 
 def is_trainable_theme(theme: str) -> bool:
     """Is this a real tactical/mate motif a player can drill, vs. a Lichess metadata tag?"""
-    return bool(theme) and theme not in _NON_MOTIF_THEMES
+    return bool(theme) and theme not in NON_MOTIF_THEMES
 
 
 def weak_theme_stats(by_theme: dict, *, min_seen: int = 4, max_rate: float = 0.7,
@@ -89,8 +90,14 @@ _MOTIF_TO_THEME: dict[str, Optional[str]] = {
 }
 
 
+def board_can_play(moves: list[str]) -> bool:
+    """The board always promotes to a queen, so it can't play a promotion to anything else."""
+    return all(len(m) < 5 or m[4] == "q" for m in moves)
+
+
 def _load_jsonl_gz(path: str) -> list[dict]:
-    """Parse a gzip-JSONL puzzle shard. Missing/corrupt -> [] (degrade); bad lines skipped."""
+    """Parse a gzip-JSONL puzzle shard. Missing/corrupt -> [] (degrade); bad lines are skipped, and so
+    are puzzles the solver couldn't finish on the board."""
     out: list[dict] = []
     try:
         with gzip.open(path, "rt", encoding="utf-8") as fh:
@@ -99,9 +106,11 @@ def _load_jsonl_gz(path: str) -> list[dict]:
                 if not line:
                     continue
                 try:
-                    out.append(json.loads(line))
+                    puzzle = json.loads(line)
                 except json.JSONDecodeError:
                     continue
+                if board_can_play(puzzle.get("moves", [])[1::2]):  # the solver's moves
+                    out.append(puzzle)
     except OSError:
         return []
     return out
@@ -119,7 +128,7 @@ def _baseline() -> list[dict]:
 def _downloaded_pool() -> list[dict]:
     """All puzzles from downloaded dense band shards under <DATA_DIR>/puzzles (P3).
 
-    Cached; `puzzle_shards.ensure_band` clears this cache (via `_invalidate_pool`) when a new shard
+    Cached; `puzzle_shards.ensure_band` clears this cache (via `on_new_band`) when a new shard
     lands, so the next selection sees it. Empty when nothing has been downloaded yet."""
     out: list[dict] = []
     try:
@@ -129,6 +138,9 @@ def _downloaded_pool() -> list[dict]:
     except OSError:
         return []
     return out
+
+
+puzzle_shards.on_new_band = _downloaded_pool.cache_clear
 
 
 def _merged_pool() -> list[dict]:
@@ -172,7 +184,6 @@ def weakness_themes(state: dict) -> list[str]:
     # (a) game-history motifs -> themes. Only once we've analysed enough games that the recurring
     # motifs mean something (not just whatever the single most-recent game happened to contain).
     try:
-        from . import history
         profile = history.get_my_profile() or {}
         recent = profile.get("recent") or {}
         if int(recent.get("games", 0) or 0) >= _MIN_HISTORY_GAMES:
@@ -240,14 +251,11 @@ def next_puzzle(
     exclude: Optional[set[str]] = None,
     seed: Optional[int] = None,
     difficulty: Optional[str] = None,
-    rd: Optional[float] = None,
 ) -> Optional[dict]:
     """Pick a puzzle near `rating`, theme-filtered + not in `exclude`, via a per-user seeded shuffle.
 
-    `difficulty` of "easier"/"harder" shifts the target rating by one band. `rd` is accepted for
-    signature stability but no longer affects selection (the full shard set is downloaded in the
-    background regardless). Returns the parsed puzzle (with a derived `side_to_move`) or None when
-    nothing is available.
+    `difficulty` of "easier"/"harder" shifts the target rating by one band. Returns the parsed
+    puzzle (with a derived `side_to_move`) or None when nothing is available.
     """
     target = float(rating)
     if difficulty == "easier":

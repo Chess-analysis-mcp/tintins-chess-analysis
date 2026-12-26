@@ -1,6 +1,6 @@
 """Tests for the ChatGPT-subscription backend (headless Codex CLI; subprocess mocked, never runs Codex).
 
-Covers the argv lockdown, JSON event parsing, error mapping, chat threading, and `claude_bridge`
+Covers the argv lockdown, JSON event parsing, error mapping, chat threading, and `ai_coach`
 routing (with Codex on it never spawns `claude`, and backend precedence across all four options),
 plus the Settings, doctor and puzzle-gate wiring.
 """
@@ -12,8 +12,8 @@ import subprocess
 import pytest
 from fastapi.testclient import TestClient
 
-from server import claude_bridge, config, doctor
-from server.core import anthropic_api, codex_cli, local_llm
+from server import ai_coach, config, doctor
+from server.core import ai, anthropic_api, claude_cli, codex_cli, local_llm
 from server.core import settings as settings_mod
 
 _FEN = "8/8/8/8/8/8/8/K6k w - - 0 1"
@@ -66,7 +66,7 @@ class _FakeCodex:
 
 class _SubprocessShim:
     """A private `subprocess` for codex_cli whose `run` is the fake. Patching the real module's
-    `run` would also catch `claude_bridge`'s calls, and the routing tests need those to fail."""
+    `run` would also catch `ai_coach`'s calls, and the routing tests need those to fail."""
 
     TimeoutExpired = subprocess.TimeoutExpired
     SubprocessError = subprocess.SubprocessError
@@ -355,40 +355,39 @@ def test_failed_chat_does_not_register_its_thread(codex):
     assert "resume" not in codex.last["cmd"]
 
 
-# --- claude_bridge routing -----------------------------------------------------------------------
+# --- ai_coach routing -----------------------------------------------------------------------
 
 
 def test_backend_precedence(monkeypatch):
     """Custom URL > ChatGPT (Codex) > Anthropic key > the `claude` CLI."""
     for name, value in [("LOCAL_LLM_BASE_URL", ""), ("CODEX_ENABLED", False), ("ANTHROPIC_API_KEY", "")]:
         monkeypatch.setattr(config, name, value, raising=False)
-    assert claude_bridge._byo_backend() is None
+    assert ai.current() is claude_cli
 
     monkeypatch.setattr(config, "ANTHROPIC_API_KEY", "sk-ant-x", raising=False)
-    assert claude_bridge._byo_backend() is anthropic_api
+    assert ai.current() is anthropic_api
 
     monkeypatch.setattr(config, "CODEX_ENABLED", True, raising=False)
-    assert claude_bridge._byo_backend() is codex_cli
+    assert ai.current() is codex_cli
 
     monkeypatch.setattr(config, "LOCAL_LLM_BASE_URL", "http://localhost:11434", raising=False)
-    assert claude_bridge._byo_backend() is local_llm
+    assert ai.current() is local_llm
 
 
 @pytest.fixture
 def no_claude(monkeypatch):
-    """Fail the test if `claude_bridge` itself spawns anything (i.e. falls back to `claude -p`)."""
+    """Fail the test if `ai_coach` itself spawns anything (i.e. falls back to `claude -p`)."""
 
     def boom(*a, **k):
         raise AssertionError("spawned `claude` while ChatGPT (Codex) was configured")
 
-    monkeypatch.setattr(claude_bridge.subprocess, "run", boom)
-    monkeypatch.setattr(claude_bridge, "_engine_facts", lambda *a, **k: None)
-    monkeypatch.setattr(claude_bridge, "_speed_context", lambda: None)
-    monkeypatch.setattr(claude_bridge, "_profile_facts", lambda: None)
+    monkeypatch.setattr(claude_cli.subprocess, "run", boom)
+    monkeypatch.setattr(ai_coach, "_engine_facts", lambda *a, **k: None)
+    monkeypatch.setattr(ai_coach, "_profile_facts", lambda: None)
 
 
 def test_ask_routes_to_codex(codex, no_claude, monkeypatch):
-    res = claude_bridge.ask("what now?", fen=_FEN)
+    res = ai_coach.ask("what now?", fen=_FEN)
     assert res == {"answer": "Nf3 keeps the pawn.", "session_id": "thread-1"}
     assert "what now?" in codex.last["input"]
 
@@ -401,7 +400,7 @@ def test_codex_uses_review_facts_without_raw_pgn(codex, no_claude):
         timeline=[{"node": 0, "fen": _FEN, "color": "white", "move_number": 1, "move_san": "f3",
                    "classification": "mistake", "best_san": "e4", "win_loss": 11.2}],
     )
-    claude_bridge.ask("What was my first mistake?", fen=_FEN, review=review)
+    ai_coach.ask("What was my first mistake?", fen=_FEN, review=review)
     prompt = codex.last["input"]
     assert all(fact in prompt for fact in ("1.f3", "mistake", "e4", "11.2", "depth 16", "after 0 plies"))
     assert review.pgn not in prompt
@@ -432,23 +431,22 @@ def test_coach_status_follows_selected_provider(monkeypatch, codex):
 
 
 def test_coach_routes_to_codex(codex, no_claude, monkeypatch):
-    monkeypatch.setattr(claude_bridge, "_game_facts", lambda sess: "FACTS")
-    assert claude_bridge.coach_summary_ai(object()) == "Nf3 keeps the pawn."
+    monkeypatch.setattr(ai_coach, "_game_facts", lambda sess: "FACTS")
+    assert ai_coach.coach_summary_ai(object()) == "Nf3 keeps the pawn."
     assert "--ephemeral" in codex.last["cmd"]
-    # The bridge passes at least the backend's own timeout, since Codex is slower than an API.
-    assert codex.last["timeout"] >= codex_cli.DEFAULT_TIMEOUT
+    # Each backend keeps its own timeout, since Codex is slower than an API.
+    assert codex.last["timeout"] == codex_cli.DEFAULT_TIMEOUT
 
 
 def test_puzzle_coach_routes_to_codex(codex, no_claude, monkeypatch):
-    answer, session_id = claude_bridge._run_puzzle_coach("explain this puzzle", 60)
-    assert answer == "Nf3 keeps the pawn."
-    assert session_id is None
+    res = ai_coach.explain_puzzle({}, "failed")
+    assert res == {"answer": "Nf3 keeps the pawn.", "session_id": "thread-1"}
 
 
 def test_codex_error_becomes_chat_error(codex, no_claude, monkeypatch):
     codex.status = (1, "Not logged in")
-    with pytest.raises(claude_bridge.ChatError, match="codex login"):
-        claude_bridge.ask("q", fen=_FEN)
+    with pytest.raises(ai.ChatError, match="codex login"):
+        ai_coach.ask("q", fen=_FEN)
 
 
 # --- settings, doctor, puzzles -------------------------------------------------------------------
@@ -510,32 +508,31 @@ def test_remote_client_can_resend_codex_unchanged(monkeypatch, tmp_path):
     assert config.CODEX_MODEL == "gpt-y"
 
 
-def test_doctor_counts_codex_as_an_ai_backend(monkeypatch):
-    monkeypatch.setattr(config, "LOCAL_LLM_BASE_URL", "", raising=False)
-    monkeypatch.setattr(config, "ANTHROPIC_API_KEY", "", raising=False)
-    monkeypatch.setattr(config, "CODEX_ENABLED", True, raising=False)
-    monkeypatch.setattr(doctor.shutil, "which", lambda name: None)  # no `claude` CLI
-    monkeypatch.setattr(codex_cli, "find_binary", lambda: "/usr/bin/codex")
-    check = doctor.status()["claude"]
-    assert check["ok"] and "ChatGPT" in check["detail"]
+def test_doctor_reports_the_ai_chat_will_use(codex, monkeypatch):
+    """Regression: with Codex on but not installed, doctor used to report the saved key instead."""
+    monkeypatch.setattr(config, "ANTHROPIC_API_KEY", "sk-ant-x", raising=False)
+    assert doctor.status()["coach"]["detail"] == "Codex connected with ChatGPT"
 
-    # Turned on but not installed: don't claim the AI works.
     monkeypatch.setattr(codex_cli, "find_binary", lambda: None)
-    assert not doctor.status()["claude"]["ok"]
+    coach = doctor.status()["coach"]
+    assert not coach["ok"] and "Install the Codex CLI" in coach["hint"]
+    with pytest.raises(ai.ChatError, match="Codex CLI isn't installed"):
+        ai.chat("q")
+
+    monkeypatch.setattr(config, "CODEX_ENABLED", False, raising=False)
+    assert doctor.status()["coach"]["detail"] == "Anthropic API selected"
 
 
 def test_puzzle_llm_gate_sees_every_backend(monkeypatch):
-    from server.web import routes_puzzles
-
-    monkeypatch.setattr(routes_puzzles.shutil, "which", lambda name: None)
+    monkeypatch.setattr(claude_cli, "find_binary", lambda: None)
     for name, value in [("LOCAL_LLM_BASE_URL", ""), ("CODEX_ENABLED", False), ("ANTHROPIC_API_KEY", "")]:
         monkeypatch.setattr(config, name, value, raising=False)
-    assert not routes_puzzles._has_llm()
+    assert not ai.available()
     monkeypatch.setattr(config, "CODEX_ENABLED", True, raising=False)
-    assert routes_puzzles._has_llm()
+    assert ai.available()
     monkeypatch.setattr(config, "CODEX_ENABLED", False, raising=False)
     monkeypatch.setattr(config, "ANTHROPIC_API_KEY", "sk-ant-x", raising=False)
-    assert routes_puzzles._has_llm()  # was missed before: the key alone now counts too
+    assert ai.available()
 
 
 # --- switching backends mid-game -----------------------------------------------------------------
@@ -555,42 +552,39 @@ def _claude_ok(session: str):
 
 def test_switching_from_codex_to_claude_starts_a_fresh_conversation(codex, monkeypatch):
     """Regression: the board's stored Codex thread id was handed to `claude --resume` and failed."""
-    monkeypatch.setattr(claude_bridge, "_SESSION_OWNERS", {})
-    monkeypatch.setattr(claude_bridge, "_engine_facts", lambda *a, **k: None)
-    monkeypatch.setattr(claude_bridge, "_speed_context", lambda: None)
-    thread = claude_bridge.ask("q1", fen=_FEN)["session_id"]
+    monkeypatch.setattr(ai, "_SESSION_OWNERS", {})
+    monkeypatch.setattr(ai_coach, "_engine_facts", lambda *a, **k: None)
+    thread = ai_coach.ask("q1", fen=_FEN)["session_id"]
     assert thread == "thread-1"
 
     monkeypatch.setattr(config, "CODEX_ENABLED", False, raising=False)  # user turns ChatGPT off
     run, seen = _claude_ok("claude-session")
-    monkeypatch.setattr(claude_bridge.shutil, "which", lambda name: "/usr/bin/claude")
-    monkeypatch.setattr(claude_bridge.subprocess, "run", run)
-    res = claude_bridge.ask("q2", fen=_FEN, session_id=thread)
+    monkeypatch.setattr(claude_cli.shutil, "which", lambda name: "/usr/bin/claude")
+    monkeypatch.setattr(claude_cli.subprocess, "run", run)
+    res = ai_coach.ask("q2", fen=_FEN, session_id=thread)
     assert "--resume" not in seen["cmd"]
     assert res["session_id"] == "claude-session"
 
     # ...and claude's own id still resumes on the next question.
-    claude_bridge.ask("q3", fen=_FEN, session_id="claude-session")
+    ai_coach.ask("q3", fen=_FEN, session_id="claude-session")
     assert seen["cmd"][seen["cmd"].index("--resume") + 1] == "claude-session"
 
 
 def test_unknown_session_id_still_resumes_claude(monkeypatch):
     """An id the bridge never saw (e.g. from before a restart) is passed through as before."""
-    monkeypatch.setattr(claude_bridge, "_SESSION_OWNERS", {})
+    monkeypatch.setattr(ai, "_SESSION_OWNERS", {})
     for name, value in [("LOCAL_LLM_BASE_URL", ""), ("CODEX_ENABLED", False), ("ANTHROPIC_API_KEY", "")]:
         monkeypatch.setattr(config, name, value, raising=False)
-    monkeypatch.setattr(claude_bridge, "_engine_facts", lambda *a, **k: None)
-    monkeypatch.setattr(claude_bridge, "_speed_context", lambda: None)
+    monkeypatch.setattr(ai_coach, "_engine_facts", lambda *a, **k: None)
     run, seen = _claude_ok("old-session")
-    monkeypatch.setattr(claude_bridge.shutil, "which", lambda name: "/usr/bin/claude")
-    monkeypatch.setattr(claude_bridge.subprocess, "run", run)
-    claude_bridge.ask("q", fen=_FEN, session_id="old-session")
+    monkeypatch.setattr(claude_cli.shutil, "which", lambda name: "/usr/bin/claude")
+    monkeypatch.setattr(claude_cli.subprocess, "run", run)
+    ai_coach.ask("q", fen=_FEN, session_id="old-session")
     assert seen["cmd"][seen["cmd"].index("--resume") + 1] == "old-session"
 
 
 def test_switching_from_claude_to_codex_starts_a_fresh_thread(codex, monkeypatch):
-    monkeypatch.setattr(claude_bridge, "_SESSION_OWNERS", {"claude-session": "claude"})
-    monkeypatch.setattr(claude_bridge, "_engine_facts", lambda *a, **k: None)
-    monkeypatch.setattr(claude_bridge, "_speed_context", lambda: None)
-    claude_bridge.ask("q", fen=_FEN, session_id="claude-session")
+    monkeypatch.setattr(ai, "_SESSION_OWNERS", {"claude-session": claude_cli})
+    monkeypatch.setattr(ai_coach, "_engine_facts", lambda *a, **k: None)
+    ai_coach.ask("q", fen=_FEN, session_id="claude-session")
     assert "resume" not in codex.last["cmd"]

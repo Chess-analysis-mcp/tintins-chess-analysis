@@ -27,8 +27,8 @@ def _tmp_state(tmp_path, monkeypatch):
 
 
 def _solve_current(state, *, now):
-    """Play the full solution for the puzzle currently in the session; return the final move dict."""
-    prog = puzzle_session.get_current()
+    """Play the full solution for the puzzle currently in the run; return the final move dict."""
+    prog = puzzle_storm.get_run().current
     moves = puzzles_mod.get_puzzle(prog.id)["moves"]
     last = None
     for i in range(1, len(moves), 2):
@@ -44,8 +44,8 @@ def test_start_serves_a_puzzle_and_starts_the_clock():
     assert view["active"] is True and view["ended"] is False
     assert view["score"] == 0 and view["remaining"] == 180
     assert view["puzzle"]["id"] and view["puzzle"]["side_to_move"] in ("white", "black")
-    # The shared session now holds the storm puzzle (board parity).
-    assert puzzle_session.get_current().id == view["puzzle"]["id"]
+    # It isn't the trainer's puzzle: there it could be resumed as a rated one.
+    assert puzzle_session.get_current() is None
 
 
 def test_solving_scores_and_leaves_glicko_untouched():
@@ -122,22 +122,22 @@ def test_run_logs_resolved_puzzles_for_review():
 
 def test_summarize_clean_run_needs_no_llm():
     """A miss-free run is recapped with a canned message (no LLM call, so it works offline)."""
-    from server import claude_bridge
+    from server import ai_coach
 
-    out = claude_bridge.summarize_storm_run([
+    out = ai_coach.summarize_storm_run([
         {"id": "a", "solved": True, "themes": ["fork"]},
         {"id": "b", "solved": True, "themes": ["pin"]},
     ])
-    assert "Clean run" in out["answer"] and out["session_id"] is None
+    assert "Clean run" in out
 
 
 def test_summarize_misses_with_no_motif_label_needs_no_llm():
     """Misses whose only themes are phase/outcome tags don't push the LLM to invent a motif."""
-    from server import claude_bridge
+    from server import ai_coach
 
-    out = claude_bridge.summarize_storm_run([
+    out = ai_coach.summarize_storm_run([
         {"id": "a", "solved": False, "themes": ["opening", "middlegame"]},
         {"id": "b", "solved": True, "themes": ["endgame"]},
     ])
-    # No tactical motif survives the filter -> canned process tip, no session (no LLM call).
-    assert out["session_id"] is None and "1 of 2" in out["answer"]
+    # No tactical motif survives the filter -> canned process tip (no LLM call).
+    assert "1 of 2" in out

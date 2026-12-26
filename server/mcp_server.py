@@ -16,24 +16,21 @@ from typing import Optional
 
 from mcp.server.fastmcp import FastMCP
 
-from server import claude_bridge
+from server import ai_coach
 from server import config
-from server.core import analysis_cache
 from server.core import engine
 from server.core import history
+from server.core import identity
 from server.core import lichess
 from server.core import lifecycle
 from server.core import lines
-from server.core.game_analysis import analyze_game as _analyze_game
 from server.core import puzzle_flow
-from server.core import puzzle_mistakes
-from server.core import puzzle_rating
 from server.core import puzzle_session
-from server.core import puzzles as puzzles_mod
 from server.core import session as session_mod
 from server.core import settings
+from server.core.summary import summarize_session
+from server.web import jobs
 from server.web import runner as web_runner
-from server.web.routes_puzzles import _has_engine
 
 mcp = FastMCP("chess")
 
@@ -44,19 +41,28 @@ def analyze_game(
     player: str = "auto",
     elo: Optional[int] = None,
     sensitivity: Optional[str] = None,
+    fresh: bool = False,
 ) -> dict:
     """Analyse a full game from PGN and find the player's mistakes.
 
     Mistake sensitivity adapts to skill: stronger players get smaller win%-drop cutoffs (subtler
-    errors flagged) and a slightly deeper sweep. If `elo`/`sensitivity` are omitted, the reviewed
-    side's Elo is read from the PGN (normalized for Lichess vs Chess.com, whose scales differ).
+    errors flagged). Leave `elo` and `sensitivity` out for the normal review, which uses the skill
+    level in the user's settings, else the Elo in the PGN (normalized for Lichess vs Chess.com).
+    It is saved to the user's history and stats, and reused next time if the settings still match.
+
+    Passing `elo` or `sensitivity` makes a TRIAL review: a one-off look at another level, shown on
+    the board but not saved, and with no effect on history or stats. (A game never reviewed before
+    also gets its normal review saved.) Only do this when the user asks for another level, and tell
+    them it was a trial. The result has `trial: true`.
 
     Args:
         pgn: The game in PGN format (Lichess/Chess.com exports work; comments and
             variations are ignored).
         player: Which side to review: "white", "black", or "auto" (infer from headers).
-        elo: Override the player's strength (normalized scale) instead of reading the PGN.
-        sensitivity: Or a named preset: "casual", "default", "strong", or "master".
+        elo: Trial review at this strength (normalized scale).
+        sensitivity: Or trial review at a preset: "casual", "default", "strong", or "master".
+        fresh: Run the engine again instead of reusing the saved review. Slow; only when the user
+            asks for a new analysis.
 
     Returns a summary with per-side accuracy and an ordered list of the player's
     inaccuracies/mistakes/blunders. Each mistake has an `index` usable with `goto_mistake`,
@@ -64,11 +70,9 @@ def analyze_game(
     sensitivity used. The full result is stored in the shared session the web board reads.
     """
     lifecycle.touch()
-    sess = _analyze_game(pgn, player=player, elo=elo, sensitivity=sensitivity)
-    session_mod.set_session(sess)
-    analysis_cache.store(sess)  # so reopening this game on the board is instant
+    sess = jobs.review_now(pgn, player, elo=elo, sensitivity=sensitivity, fresh=fresh)
 
-    summary = session_mod.summarize_session(sess)
+    summary = summarize_session(sess)
     board_url = config.board_url()
     summary["board_url"] = board_url
     lan_url = config.lan_board_url()
@@ -76,13 +80,8 @@ def analyze_game(
         summary["board_lan_url"] = lan_url
     # Auto-open the board so a first-time user never depends on the URL being printed.
     web_runner.open_board_once()
-    # Persist the game for personalised coaching. Best-effort: history must never break a review.
     if config.HISTORY_ENABLED:
-        try:
-            rec = history.record_game(sess)
-            summary["player_id"] = rec.get("player_id")
-        except Exception as exc:  # pragma: no cover - defensive
-            print(f"[chess-history] could not record game: {exc}", file=sys.stderr, flush=True)
+        summary["player_id"] = identity.resolve_identity(sess.headers, sess.player)[0]
     if sess.review_elo is not None:
         t = sess.thresholds or []
         sens = (
@@ -98,11 +97,22 @@ def analyze_game(
         if speed and speed != "unknown"
         else ""
     )
+    trial = (
+        " This is a TRIAL review at another skill level: it was not saved and does not count in "
+        "history or stats. Tell the user so."
+        if sess.is_trial
+        else ""
+    )
+    if session_mod.get_session() is not sess:
+        trial += (
+            " While this ran, the user opened another game on the board, which stays on screen: "
+            "goto_mistake refers to that game, not this one."
+        )
     summary["note"] = (
         f"The interactive board has been opened in the browser at {board_url} — always "
         f"show this clickable link to the user on its own line so they can reopen it. "
         f"Replay each mistake and try alternatives there, or ask 'why was move N bad?' "
-        f"here and I'll use get_engine_line.{sens}{mode}"
+        f"here and I'll use get_engine_line.{sens}{mode}{trial}"
     )
     return summary
 
@@ -230,8 +240,9 @@ def next_puzzle(
             several. Ignored when `weakness` is set.
         difficulty: "easier" or "harder" to nudge the target rating one band from yours.
         weakness: Bias selection toward the user's weak themes (from game history + puzzle stats).
-        source: "lichess" (curated tactics, rated) or "your_games" (a position you blundered in a
-            past game, engine-validated + unrated; needs Stockfish).
+        source: "lichess" (curated tactics, rated; one of the user's own mistakes is mixed in now
+            and then, unless they turned that off or `difficulty` is set) or "your_games" (a position
+            you blundered in a past game, engine-validated + unrated; needs Stockfish).
 
     Returns the position (`fen` the solver faces, `side_to_move`), `themes`, the puzzle `rating`
     (curated only), your `your_rating`, and an `id`. Solve it with `solve_puzzle`.
@@ -239,17 +250,12 @@ def next_puzzle(
     lifecycle.touch()
     if not config.PUZZLES_ENABLED:
         return {"error": "Puzzle mode is disabled (CHESS_PUZZLES=0)."}
-    state = puzzle_rating.load_state()
+    try:
+        puzzle, state, themes = puzzle_flow.next_puzzle(theme, difficulty, weakness, source)
+    except puzzle_flow.NoPuzzle as exc:
+        return {"error": str(exc)}
 
-    if source == "your_games":
-        if not _has_engine():
-            return {"error": "Mistake puzzles need Stockfish to check your moves."}
-        puzzle = puzzle_mistakes.next_mistake_puzzle(state)
-        if not puzzle:
-            return {"error": "No mistake puzzles yet - analyse some of your games first."}
-        puzzle_session.set_current(puzzle)
-        puzzle_mistakes.mark_mistake_served(state, puzzle["key"])
-        puzzle_rating.save_state(state)
+    if puzzle.get("source") == "your_games":
         opp = puzzle.get("black") if puzzle.get("reviewed_side") == "white" else puzzle.get("white")
         return {
             "id": puzzle["id"],
@@ -270,24 +276,6 @@ def next_puzzle(
             ),
         }
 
-    themes = None
-    if weakness:
-        themes = puzzles_mod.weakness_themes(state) or None
-    elif theme:
-        themes = [t.strip() for t in theme.split(",") if t.strip()] or None
-    puzzle = puzzles_mod.next_puzzle(
-        state["rating"],
-        themes=themes,
-        exclude=set(state.get("seen_ids", [])),
-        seed=state.get("user_seed"),
-        difficulty=difficulty,
-        rd=state.get("rd"),
-    )
-    if not puzzle:
-        return {"error": "No puzzles available."}
-    puzzle_rating.mark_seen(state, puzzle["id"])
-    puzzle_rating.save_state(state)
-    puzzle_session.set_current(puzzle)
     return {
         "id": puzzle["id"],
         "source": "lichess",
@@ -296,7 +284,7 @@ def next_puzzle(
         "themes": puzzle.get("themes", []),
         "rating": int(round(float(puzzle.get("rating", 1500)))),
         "your_rating": int(round(state["rating"])),
-        "trained_themes": themes or [],
+        "trained_themes": themes,
         "note": (
             "Show the user the side to move and ask them to find the best move (do NOT reveal the "
             "solution - it isn't provided). Pass their move(s) to solve_puzzle (UCI or SAN). For a "
@@ -311,8 +299,8 @@ def solve_puzzle(moves: str, explain: bool = True) -> dict:
 
     Drives the SAME shared puzzle session as the web board. Accepts UCI ("g1f3") or SAN ("Nf3"),
     one move or a whole line (space/comma separated) — for a multi-move puzzle the opponent's forced
-    replies are auto-played between the user's moves. A wrong move fails the puzzle (Lichess-style)
-    and, for curated puzzles, updates the Glicko rating once.
+    replies are auto-played between the user's moves. The first wrong move counts as a miss, which
+    costs rating on a curated puzzle, but the user can keep trying.
 
     Args:
         moves: The user's move(s), UCI or SAN, e.g. "Nf3" or "g1f3 f1c4".
@@ -320,8 +308,9 @@ def solve_puzzle(moves: str, explain: bool = True) -> dict:
             verified solution line, and a verdict on each move the user tried) so you can explain
             WHY the solution works / why their move failed — narrate it yourself, don't re-derive.
 
-    Returns `{correct, is_complete, ...}`: on completion, the `rating` delta (curated) and, when
-    `explain`, a `coach_facts` string to ground your explanation. If the puzzle isn't finished
+    Returns `{correct, is_complete, ...}`: on a wrong move or completion, the `outcome` ("failed",
+    "solved_after_miss", "solved_with_hints" or "solved_first_try"), the `rating` delta (curated) and,
+    when `explain`, a `coach_facts` string to ground your explanation. If the puzzle isn't finished
     (a correct but non-final move), call `solve_puzzle` again with the next move.
     """
     lifecycle.touch()
@@ -337,41 +326,28 @@ def solve_puzzle(moves: str, explain: bool = True) -> dict:
     if not tokens:
         return {"error": "No move given."}
 
-    is_mistake = prog.puzzle.get("source") == "your_games"
-    if is_mistake:
-        # Mistake puzzles are single-move, eval-threshold, unrated.
-        out = puzzle_flow.apply_mistake_move(prog, tokens[0])
-    else:
-        out = puzzle_flow.apply_solver_moves(prog, tokens)
-
-    result: dict = dict(out)
-    solved = bool(out.get("is_complete")) and not out.get("failed")
-    if out.get("is_complete") or out.get("failed"):
-        result["outcome"] = _solve_outcome(prog, solved)
+    result = puzzle_flow.play(prog, tokens)
+    if "outcome" in result:
         if explain:
-            result["coach_facts"] = _coach_facts(prog, result["outcome"], is_mistake)
+            result["coach_facts"] = _coach_facts(prog, result["outcome"])
             result["note"] = (
-                "Explain the result to the user grounded in coach_facts: name the motif on a solve, "
-                "or refute their move then teach the idea on a miss. Then offer next_puzzle."
+                "Explain the result to the user grounded in coach_facts: name the motif, and refute "
+                "any wrong move they tried. Then offer next_puzzle."
+                if result["is_complete"] else
+                "Explain why their move fails, grounded in coach_facts. They can try again with "
+                "solve_puzzle, so don't give the solution away unless they ask for it."
             )
-    elif out.get("correct"):
+    elif result["correct"]:
         result["note"] = "Correct so far - ask for the next move and call solve_puzzle again."
     return result
 
 
-def _solve_outcome(prog, solved: bool) -> str:
-    """Map the finished attempt onto the coach's outcome vocabulary."""
-    if not solved:
-        return "failed"
-    return "solved_with_hints" if prog.hints_used > 0 else "solved_first_try"
-
-
-def _coach_facts(prog, outcome: str, is_mistake: bool) -> str:
+def _coach_facts(prog, outcome: str) -> str:
     """The engine-grounded facts block for the caller to narrate. Best-effort -> '' on any error."""
     try:
-        if is_mistake:
-            return claude_bridge._mistake_facts(prog.puzzle, prog.tried)
-        return claude_bridge._puzzle_facts(prog.puzzle, outcome, tried=prog.tried)
+        if prog.puzzle.get("source") == "your_games":
+            return ai_coach._mistake_facts(prog.puzzle, prog.tried)
+        return ai_coach._puzzle_facts(prog.puzzle, outcome, tried=prog.tried)
     except Exception:  # pragma: no cover - facts are optional, never break the tool
         return ""
 

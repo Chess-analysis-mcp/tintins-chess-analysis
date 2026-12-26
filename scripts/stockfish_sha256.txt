@@ -1,7 +1,7 @@
 # SHA-256 of the pinned Stockfish release assets (tag: sf_18), sha256sum format.
 # Trust-on-first-use pins: computed from the official release when this file was generated, so they
 # detect any LATER tampering/substitution of the download, not a compromise that predates the pin.
-# Read by scripts/download_stockfish.py and the launcher in scripts/build_app.sh.
+# Read by scripts/download_stockfish.py.
 # Regenerate after bumping the tag:  python scripts/update_stockfish_checksums.py sf_NN
 4d77c4aa3ad9bd1ea8111f2ac5a4620fe7ebf998d6893bf828d49ccd579c8cb0  stockfish-macos-m1-apple-silicon.tar
 41d30e0860ad924a6ceb422c3a36eba43bbe5ae87d3310840da50e71c53f35d9  stockfish-macos-x86-64-avx2.tar

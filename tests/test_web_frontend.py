@@ -8,8 +8,12 @@ tests guard both halves: the resolver locates a real directory, and `/` actually
 """
 from __future__ import annotations
 
+import os
+import re
+import tomllib
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from server.web import app as app_module
@@ -33,16 +37,16 @@ def test_root_serves_the_board_not_a_404():
 
 
 def test_doctor_endpoint_reports_dependency_status():
-    # The setup banner (checkSetup() in main.js) reads /api/doctor; it must always return the three
-    # checks with a boolean `ok`, and flag `claude` as optional so a missing CLI never reads as a
+    # The setup banner (checkSetup() in notices.js) reads /api/doctor; it must always return the three
+    # checks with a boolean `ok`, and flag `coach` as optional so a missing AI never reads as a
     # blocker.
     client = TestClient(app_module.create_app())
     r = client.get("/api/doctor")
     assert r.status_code == 200
     checks = r.json()["checks"]
-    for name in ("python", "stockfish", "claude"):
+    for name in ("python", "stockfish", "coach"):
         assert isinstance(checks[name]["ok"], bool)
-    assert checks["claude"].get("optional") is True
+    assert checks["coach"].get("optional") is True
 
 
 def test_packaged_frontend_location_matches_pyproject_force_include():
@@ -61,66 +65,63 @@ def test_packaged_frontend_location_matches_pyproject_force_include():
 # --- Offline-capable frontend (vendored chessground/chess.js, no CDN) -----------------------------
 
 
-def test_frontend_has_no_cdn_dependencies():
-    # The board must render fully offline: chessground + chess.js (JS and CSS) are vendored under
-    # frontend/vendor and referenced by relative path. A reintroduced CDN URL would silently break
-    # offline use, so guard index.html + main.js against the old hosts.
+FRONTEND = Path(__file__).resolve().parents[1] / "frontend"
+FILES = sorted(p.relative_to(FRONTEND).as_posix() for p in FRONTEND.rglob("*")
+               if p.is_file() and not p.name.startswith("."))
+# What makes a browser fetch another file: imports, src/href of scripts, styles and icons, CSS url().
+LOADS = re.compile(r'''(?:\bfrom\s*|\bimport\s*\(?\s*|\bsrc\s*=\s*|<link\b[^>]*\bhref=|@import\s+|\burl\(\s*)["']?([\w./:-]+)''')
+
+
+def test_every_file_the_page_loads_is_our_own():
+    """The board must work fully offline, so nothing may be loaded from another site. A missing or
+    misspelt file would break it just as badly."""
+    code = [name for name in FILES if name.endswith((".html", ".js", ".css"))]
+    assert {"index.html", "main.js", "review.css", "vendor/chess.min.js"} <= set(code)
+    for name in code:
+        text = (FRONTEND / name).read_text(encoding="utf-8")
+        text = re.sub(r"(?m)/\*(?s:.*?)\*/|<!--(?s:.*?)-->|^\s*//.*$", "", text)  # comments load nothing
+        for host in ("cdn.jsdelivr.net", "esm.sh", "unpkg.com"):
+            assert host not in text, f"{name} mentions {host}"
+        for target in LOADS.findall(text):
+            assert "//" not in target, f"{name} loads {target} from another site"
+            if name != "loading.html" and re.search(r"\.(js|css|svg|png|ico)$", target):  # it sits beside progress.js
+                found = FRONTEND / target.lstrip("/") if target.startswith("/") else (FRONTEND / name).parent / target
+                assert found.is_file(), f"{name} loads {target}, which doesn't exist"
+
+
+@pytest.mark.parametrize("name", FILES)
+def test_every_frontend_file_is_served(name):
+    r = TestClient(app_module.create_app()).get("/" + name)
+    assert r.status_code == 200
+    assert r.content == (FRONTEND / name).read_bytes()
+    # Always ask again, or after an update the browser could mix old and new files.
+    assert r.headers["cache-control"] == "no-cache"
+    if name.endswith(".js"):  # anything else and the browser refuses to import it
+        assert r.headers["content-type"].startswith("text/javascript")
+
+
+def test_an_updated_file_replaces_the_cached_one(tmp_path, monkeypatch):
+    """Even one of the same size and with an older date, which an update can leave behind."""
+    monkeypatch.setattr(app_module, "_FRONTEND_DIR", tmp_path)
+    module = tmp_path / "module.js"
+    module.write_text("old")
     client = TestClient(app_module.create_app())
-    index = client.get("/").text
-    main_js = client.get("/main.js").text
-    for ref in ("cdn.jsdelivr.net", "esm.sh", "unpkg.com"):
-        assert ref not in index, f"index.html still references {ref} (breaks offline use)"
-        assert ref not in main_js, f"main.js still references {ref} (breaks offline use)"
+    first = client.get("/module.js")
+    cached = {"If-None-Match": first.headers["etag"], "If-Modified-Since": first.headers["last-modified"]}
+    assert client.get("/module.js", headers=cached).status_code == 304
+    module.write_text("new")
+    os.utime(module, (1_000_000_000, 1_000_000_000))
+    updated = client.get("/module.js", headers=cached)
+    assert (updated.status_code, updated.text) == (200, "new")
 
 
-def test_vendored_assets_are_served():
-    # The relative paths index.html/main.js import must actually resolve from the static mount.
-    client = TestClient(app_module.create_app())
-    for path in (
-        "/vendor/chessground.min.js",
-        "/vendor/chess.min.js",
-        "/vendor/chessground.base.css",
-        "/vendor/chessground.brown.css",
-        "/vendor/chessground.cburnett.css",
-        "/vendor/qrcode.js",  # 📱 Phone popover's QR code (loaded lazily)
-    ):
-        r = client.get(path)
-        assert r.status_code == 200, f"{path} should be served, not {r.status_code}"
-        assert r.content, f"{path} is empty"
-    # The JS must carry a JavaScript MIME or the browser rejects the ES module import.
-    ct = client.get("/vendor/chessground.min.js").headers["content-type"]
-    assert ct.startswith(("text/javascript", "application/javascript")), ct
-
-
-def _served_main_js() -> str:
-    """main.js as served, with line endings normalised to \n.
-
-    On Windows git checks the file out with CRLF (core.autocrlf), so the function-body scans below
-    would look for "\n}\n" in text that actually contains "\r\n}\r\n" and raise ValueError. The
-    browser doesn't care either way; only these string searches do.
-    """
-    text = TestClient(app_module.create_app()).get("/main.js").text
-    return text.replace("\r\n", "\n")
-
-
-def test_review_other_side_rechecked_after_timeline_loads():
-    # Regression guard: "Review other side" needs the game's timeline, but applySession() checks the
-    # button BEFORE applyTimeline() fills it in, so the button stayed hidden for every opened game.
-    # applyTimeline() must re-check it once the timeline exists.
-    main_js = _served_main_js()
-    start = main_js.index("function applyTimeline(")
-    body = main_js[start : main_js.index("\n}\n", start)]
-    assert "updateFlipReviewButton()" in body, "applyTimeline() must re-check the Review other side button"
-
-
-def test_leaving_puzzle_mode_cancels_pending_puzzle_work():
-    # Regression guard: puzzle handlers (the delayed setup move, a pending "Next puzzle" fetch, a
-    # solution playback) only stop when puzzleGen changes. Leaving Puzzles mode didn't bump it, so
-    # "Next puzzle" followed quickly by Analyze played a puzzle move onto the analysis board.
-    main_js = _served_main_js()
-    start = main_js.index("async function setPuzzleMode(")
-    body = main_js[start : main_js.index("\n}\n", start)]
-    assert "puzzleGen++" in body, "leaving Puzzles mode must bump puzzleGen to cancel pending puzzle work"
+def test_installs_include_the_whole_frontend_folder():
+    """The wheel and the Mac app take the folder as a whole, so a new file needs no list."""
+    root = FRONTEND.parent
+    wheel = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["hatch"]["build"]
+    assert wheel["targets"]["wheel"]["force-include"]["frontend"] == "server/_frontend"
+    build = (root / "scripts" / "build_app.sh").read_text(encoding="utf-8")
+    assert re.search(r"git ls-files -z --cached --others --exclude-standard -- (\S+ )*frontend ", build)
 
 
 def test_js_served_with_javascript_mime_even_if_registry_says_text_plain(monkeypatch):
@@ -141,7 +142,7 @@ def test_js_served_with_javascript_mime_even_if_registry_says_text_plain(monkeyp
 
 
 def test_connectivity_endpoint_reports_shape(monkeypatch):
-    # The offline banner (checkOnline() in main.js) reads /api/connectivity; it must always return
+    # The offline banner (checkOnline() in notices.js) reads /api/connectivity; it must always return
     # booleans for `online` and `local_llm` so the page can decide the warning wording. Mock the
     # probe so the test never hits the network (and exercises the offline branch deterministically).
     from server.web import routes_board

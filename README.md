@@ -130,7 +130,7 @@ minutes; a loading page opens in your browser while it works. Every launch after
 the board.
 
 **Once the board is open (any platform), load a game from wherever you play**, via the **Games**
-panel (☰), which has four tabs:
+panel, which has four tabs:
 
 - **Paste PGN**: works for *everyone*. Paste any PGN, or **Upload .pgn** a file (e.g. a Chess.com
   export of one *or many* games), pick your side, and click **Analyze**; all games land in **My
@@ -142,7 +142,7 @@ panel (☰), which has four tabs:
   **⟳ Sync new games** to retrieve any new games of your own if your Chess.com username is set.
 - **My games**: saved games from all sources, including games waiting for analysis.
 
-Your account/username is set under **⚙ Settings → Your username** (or the Lichess panel's button)
+Your usernames are set under **⚙ Settings → Account** (or with the Lichess tab's button)
 and saved server-side, so it's the same everywhere. **To quit:** just close the browser tab; the
 server stops a few seconds later (and the launcher's terminal window closes itself).
 
@@ -181,7 +181,7 @@ Releases page ships:
 ./scripts/build_app.sh        # → Tintin's AI Chess Analysis.app (in the repo root)
 ```
 
-Drag it into **/Applications** and open it (first time, unsigned: double-click, then **System
+This needs a git checkout, not the source ZIP. Drag the app into **/Applications** and open it (first time, unsigned: double-click, then **System
 Settings → Privacy & Security → Open Anyway**). The bundle is
 immutable at runtime; its Python env + your data live under
 `~/Library/Application Support/Tintin AI Chess Analysis/`. To customise the icon, replace
@@ -236,18 +236,19 @@ and [the phone layout](docs/screenshots/phone.png).
 
 After the PGN path, use `white`, `black` or `auto` to choose the side to review.
 
-**Browse & reopen past games (the Games panel).** A collapsible third column (toggle with the **☰
-Games** button) lists games you can open in the board. The panel has four tabs: **My games**
+**Browse & reopen past games (the Games panel).** A collapsible third column (toggle with the
+**Games** button) lists games you can open in the board. The panel has four tabs: **My games**
 (your saved library), **Lichess**, **Chess.com**, and **Paste PGN**. Paste
 a PGN from anywhere, pick which color you played (or leave it on *auto*), and click **Analyze**. 
 Click any game (or paste PGN data) and the board opens **immediately**; you can step through 
 the moves with ← / → while the engine analysis runs in the background; the eval bar, win graph, 
-mistake list, comments, and best-move arrows fill in as soon as it finishes.
+mistake list and move notes fill in as soon as it finishes.
 
 **Bulk-analyze a Chess.com export (multiple games at once).** Chess.com lets you download many
 games as a single PGN file. In the **Paste PGN** tab, hit **Upload .pgn** (or paste the file's
-contents); the app detects all the games, analyzes them one-by-one in the background (showing
-"Game *k* of *N*"), and files every one under **My games**. It figures out which handle is *you*
+contents). The first game opens on the board, and the rest are analyzed one by one in the background
+while **My games** shows how many are "awaiting analysis". You can open other games meanwhile. If you
+close the app first, the games it didn't get to stay in **My games**; open one to analyze it. It figures out which handle is *you*
 (the player present in all the games) automatically; if it can't, type your username in the
 optional box. Once a handle is recognized this way it's remembered, so future games from that
 account (Chess.com *or* Lichess) fold into the same history and coaching profile.
@@ -261,6 +262,10 @@ up the `chess` server), then:
    mistakes, and gives you the board URL.
 2. Ask *"why was move 4 bad?"* → Claude calls `mcp__chess__get_engine_line` and explains using the
    returned best line + refutation.
+3. Ask *"review it as if I were a 2000 player"* → you get a **trial review** at another skill level. It
+   is shown but never saved, so it doesn't affect your history or stats.
+
+A game you already reviewed opens from its saved review. Ask for a new analysis to run the engine again.
 
 Tools exposed: `mcp__chess__analyze_game`, `mcp__chess__fetch_games`, `mcp__chess__fetch_game`,
 `mcp__chess__get_engine_line`, `mcp__chess__goto_mistake`, `mcp__chess__get_player_profile` (your
@@ -304,8 +309,8 @@ Everything lives in **⚙ Settings → Engine & AI → Local or custom model**:
 - **A hosted provider:** fill in its **URL** and **Model**, and paste its **API key**. The key is
   sent as `Authorization: Bearer <key>`, which is what almost every provider expects, so no gateway
   in front of it is needed. Azure OpenAI is auto-detected and gets its own `api-key` header instead.
-  If a provider uses some other header, pick it under **Send key as** (or set
-  `CHESS_LOCAL_LLM_API_KEY_HEADER` to the literal header name, e.g. `X-Api-Key`).
+  **Send as** forces one of those two. If a provider uses some other header, set
+  `CHESS_LOCAL_LLM_API_KEY_HEADER` to its name, e.g. `X-Api-Key`.
 
 Clear the **URL** to use the next enabled provider. The key is stored in `settings.json` under your data
 directory, and is never sent to other devices that open the board over your network.
@@ -381,7 +386,7 @@ one clear prompt, and a slim rail.
   it never touches your Glicko rating.
 - **Flow-state extras.** A **daily streak** (consecutive days you've solved at least one), optional
   **auto-advance** to the next puzzle after a solve, and green/yellow/red square-blink feedback.
-  All configurable under **⚙ Settings → Puzzles**.
+  Auto-advance and the animations are switches under **⚙ Settings → Puzzles**.
 
 Everything degrades gracefully: the first puzzle serves instantly from a small vendored offline
 baseline while the full set (~16 MB) downloads in the background; with no engine, only the static
@@ -394,8 +399,9 @@ the engine lines. Puzzles are drivable from Claude Code too via the `mcp__chess_
 ## Game history & coaching profile
 
 **My games** combines locally saved Chess.com games, Lichess games and PGN imports.
-It sorts by play time and shows the source and analysis state. Linked accounts sync
-on launch and periodically while the board is visible. Use **Sync** to refresh now.
+It sorts by play time and shows the source and analysis state. In the app, linked accounts sync
+on launch and every two minutes while the board is visible. Started any other way, the board looks for
+new games when you open **My games**. Use **Sync** to refresh now.
 Searching another username only browses games until you open one.
 
 Imports are saved in `library.sqlite3` before Stockfish starts. Completed reviews
@@ -486,6 +492,21 @@ uv sync --locked --extra dev
 uv run --locked --extra dev pytest
 ```
 
+The page's own logic is tested with Node (20.19+ or 22.7+), without any packages:
+
+```bash
+node --test tests/node/*.test.mjs
+```
+
+The tests in `tests/browser` drive the board in a real browser, on a desktop and a phone screen, and
+are skipped unless you add it (macOS and Linux). `-n 8` runs eight at a time, which takes about two
+minutes instead of eight:
+
+```bash
+uv run --locked --extra dev --extra browser playwright install --only-shell chromium
+uv run --locked --extra dev --extra browser pytest tests/browser -n 8
+```
+
 The regular suite uses mocks. To include the historical sacrifice tests, set
 `CHESS_TEST_ENGINE` to an extracted Stockfish 19 executable before running pytest.
 These optional tests use no AI or account credentials.
@@ -495,18 +516,11 @@ These optional tests use no AI or account credentials.
 ## Project layout
 
 ```
-server/
-  config.py          # all tunables (env-driven)
-  core/              # engine pool, evaluation math, game analysis, session, engine_line,
-                     #   history (game records + motifs + coaching profile), lifecycle watchdog,
-                     #   puzzles (Glicko-2 rating, shard fetch, mistake puzzles, storm)
-  mcp_server.py      # MCP tools; boots the web server in a background thread
-  claude_bridge.py   # shared chess prompts, chat sessions and provider routing
-  web/               # FastAPI app + board/chat/puzzle routes + uvicorn runner
-frontend/            # no-build single page (index.html + main.js + styles.css, vendored chessground)
-scripts/             # run_web.py (standalone board), validation/smoke scripts
-docs/examples/       # a complete game and four short sacrifice studies
-tests/               # pytest suite
+server/              # Python: MCP tools, the board's web server, and the engine and coaching core
+frontend/            # the board: plain HTML, CSS and JavaScript, no build step
+scripts/             # start the board on its own, install, update and build helpers
+docs/                # how scoring works, screenshots and example games
+tests/               # Python, Node and real-browser tests
 ```
 
 ---

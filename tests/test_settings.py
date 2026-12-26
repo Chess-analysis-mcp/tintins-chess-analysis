@@ -162,3 +162,19 @@ def test_personalize_history_toggle_persists(tmp_path, restore_config):
     settings.apply_saved(data_dir=d)
     assert config.PERSONALIZE_HISTORY is False
     assert settings.effective()["personalize_history"] is False
+
+
+@pytest.mark.parametrize("bad", [5, 1.5, True, ["a"], {"a": 1}])
+def test_a_value_of_the_wrong_kind_never_stops_the_app(bad, tmp_path, monkeypatch):
+    """In a hand-edited settings.json, every such value is ignored and the good ones still count."""
+    for name, value in vars(config).copy().items():  # restored afterwards, whatever apply() touches
+        if name.isupper():
+            monkeypatch.setattr(config, name, value)
+    text = [k for k, s in settings.SETTINGS.items() if s.parse in (None, settings._text, settings._stockfish)]
+    assert {"username", "aliases", "lichess_token", "stockfish_path", "codex_model"} <= set(text)
+    before = {k: v for k, v in settings.effective().items() if k in text}
+    (tmp_path / "settings.json").write_text(json.dumps({**{k: bad for k in settings.KEYS}, "local_llm_model": "good"}))
+    settings.apply_saved(str(tmp_path))
+    assert {k: v for k, v in settings.effective().items() if k in text} == {**before, "local_llm_model": "good"}
+    settings.update({"username": "newbie"}, str(tmp_path))  # and a save still works
+    assert config.USERNAME == "newbie"

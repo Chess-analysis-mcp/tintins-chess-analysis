@@ -65,14 +65,23 @@ if (Get-Command uv -ErrorAction SilentlyContinue) {
 # Built before Stockfish so the download fallback below can run via `uv run python`.
 Progress 25 "Downloading Python & dependencies (largest step)..."
 Info "Setting up the Python environment with uv (first run downloads Python + deps)..."
+$FirstSetup = -not (Test-Path ".venv")
 uv sync
+if ($LASTEXITCODE -ne 0) {
+    # The launcher skips this installer once .venv exists, so don't leave a half-built one behind.
+    if ($FirstSetup) { Remove-Item -Recurse -Force ".venv" -ErrorAction SilentlyContinue }
+    Warn "Couldn't set up the Python environment - see the uv error above."
+    Warn "Check your internet connection, then try again."
+    exit 1
+}
 Ok "Environment ready"
 Progress 70 "Environment ready"
 
-# 3) Stockfish - try winget/choco, else download the official static build. ------------
+# 3) Stockfish - reuse one, else try winget/choco, else download the official static build. ----
 Progress 72 "Setting up the chess engine (Stockfish)..."
-if (Get-Command stockfish -ErrorAction SilentlyContinue) {
-    Ok "Stockfish already installed"
+try { $SfPath = uv run python scripts/download_stockfish.py --find } catch { $SfPath = $null }
+if ($SfPath) {
+    Ok "Stockfish already installed ($SfPath)"
 } else {
     Info "Installing Stockfish engine..."
     # Wrapped so a package-manager failure (which throws under PowerShell 7's native-command
@@ -144,5 +153,5 @@ Write-Host ""
 Write-Host "Done." -ForegroundColor White
 Write-Host "Easiest: double-click `"Tintin's AI Chess Analysis.bat`" to open the board with your latest Lichess game."
 Write-Host "Or try a review from the terminal:"
-Write-Host "    uv run python scripts/run_web.py example_pgns/game1.pgn white"
+Write-Host "    uv run python scripts/run_web.py docs/examples/opera-game.pgn white"
 Write-Host "Or open Claude Code in this folder and ask it to analyze a game."

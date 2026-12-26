@@ -1,7 +1,6 @@
 // Chess report rendering. Only derived facts are trusted as markup.
-const byId = (id) => document.getElementById(id);
-const escape = (value) => String(value ?? "").replace(/[&<>"']/g, (char) =>
-  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]));
+import { $, dropFocus, escapeHtml } from "./util.js";
+
 const types = {
   brilliant: ["Brilliant", "!!"],
   best: ["Best", "★"], good: ["Good", "✓"], inaccuracy: ["Inaccuracy", "?!"],
@@ -13,7 +12,7 @@ function phaseBars(phases) {
   const bar = (value) => value == null ? "<span>—</span>" :
     `<span><b>${Number(value).toFixed(1)}%</b><i><em style="width:${Number(value)}%"></em></i></span>`;
   return Object.entries(phases || {}).map(([name, scores]) =>
-    `<div class="phase-row">${bar(scores.white)}<strong>${escape(name)}</strong>${bar(scores.black)}</div>`
+    `<div class="phase-row">${bar(scores.white)}<strong>${escapeHtml(name)}</strong>${bar(scores.black)}</div>`
   ).join("");
 }
 export const badge = (cls) => types[cls]
@@ -35,7 +34,7 @@ function clockText(seconds) {
 
 export function renderPlayers(session, timeline, index, bottom) {
   for (const side of colors) {
-    const row = byId(side === bottom ? "player-bottom" : "player-top");
+    const row = $(side === bottom ? "player-bottom" : "player-top");
     let remaining = session?.time_control?.match(/^\d+(?:\+\d+)?$/)
       ? Number.parseInt(session.time_control, 10) : null;
     for (let i = index - 1; i >= 0; i--) {
@@ -51,16 +50,16 @@ export function renderPlayers(session, timeline, index, bottom) {
       : known && session.player === side ? '<span class="you reviewing">Reviewing</span>' : "";
     const time = clockText(remaining);
     row.innerHTML = `<i class="side-dot ${side}" aria-label="${side}"></i>
-      <strong>${escape(name)}</strong> ${tag}
-      <span class="side-score">${escape(session?.player_ratings?.[side])}</span>
+      <strong>${escapeHtml(name)}</strong> ${tag}
+      <span class="side-score">${escapeHtml(session?.player_ratings?.[side])}</span>
       <span class="clock ${timeline[index]?.color === side ? "turn" : ""}">${time}</span>`;
   }
 }
 
 export function renderReport(session, nodes, jump) {
-  const box = byId("scoreboard");
+  const box = $("scoreboard");
   const side = (color) => `<div class="report-player">
-    <strong>${escape(session[color])}</strong>
+    <strong>${escapeHtml(session[color])}</strong>
     <b>${Number(session["accuracy_" + color]).toFixed(1)}<small>%</small></b></div>`;
   const showRating = colors.some((color) => session.performance?.[color] != null);
   const rating = (color) => {
@@ -92,18 +91,20 @@ export function renderReport(session, nodes, jump) {
 }
 
 export function renderStrip(nodes, onMove) {
-  const strip = byId("move-strip");
+  const strip = $("move-strip");
   strip.innerHTML = nodes.filter((n) => n.move_san).map((n, i) =>
     `${n.color === "white" || !i ? '<span>' + n.move_number + (n.color === "white" ? "." : "…") + "</span>" : ""}
-    <button type="button" data-move="${n.node}" title="${escape(n.explanation)}">${escape(n.move_san)}${badge(n.classification)}</button>`).join("");
+    <button type="button" data-move="${n.node}" title="${escapeHtml(n.explanation)}">${escapeHtml(n.move_san)}${badge(n.classification)}</button>`).join("");
   strip.onclick = (event) => {
     const btn = event.target.closest("[data-move]");
-    if (btn) onMove(Number(btn.dataset.move));
+    if (!btn) return;
+    dropFocus(event);
+    onMove(Number(btn.dataset.move));
   };
 }
 
 export function focusStrip(index) {
-  const strip = byId("move-strip");
+  const strip = $("move-strip");
   strip.querySelector("[aria-current]")?.removeAttribute("aria-current");
   const btn = strip.querySelector(`[data-move="${index}"]`);
   if (btn) {
@@ -113,9 +114,9 @@ export function focusStrip(index) {
 }
 
 export function describeMove(nodes, index, tryMove, failed = false) {
-  const node = nodes[index], label = byId("status"), hint = byId("comment");
+  const node = nodes[index], label = $("status"), hint = $("comment");
   hint.classList.toggle("sacrifice-line", Boolean(node?.sacrifice));
-  byId("explanation").textContent = node?.explanation || "";
+  $("explanation").textContent = node?.explanation || "";
   label.className = "status";
   hint.textContent = "";
   if (!node?.move_san) {
@@ -127,7 +128,7 @@ export function describeMove(nodes, index, tryMove, failed = false) {
   const cls = node.classification;
   const name = node.forced ? "Forced" : types[cls]?.[0] || (failed ? "Not reviewed" : "Analyzing…");
   const move = node.move_number + (node.color === "white" ? ". " : "… ") + node.move_san;
-  label.innerHTML = `${badge(cls)}<strong>${escape(move)}</strong>
+  label.innerHTML = `${badge(cls)}<strong>${escapeHtml(move)}</strong>
     <span class="class-text ${cls || ""}">${name}</span>
     <span class="eval-swing">${failed ? "" : evaluation(node) + " → " + evaluation(score)}</span>`;
   if (node.sacrifice) {
@@ -179,9 +180,9 @@ export function historyCard(g) {
   const platform = {chesscom: "Chess.com", lichess: "Lichess", pgn: "PGN"}[source];
   const state = {queued: "Queued", failed: "Failed · Retry", saved: "Not reviewed"}[g.state] || "Saved";
   return `<span class="record-result">${result}</span>
-    <span class="record-main"><strong>${escape(opp)} <small>${escape(g.opponent_elo)}</small></strong>
-    <small>${escape([speed, time].filter(Boolean).join(" · "))}</small>
-    <small class="record-opening">${escape(g.opening)}</small></span>
+    <span class="record-main"><strong>${escapeHtml(opp)} <small>${escapeHtml(g.opponent_elo)}</small></strong>
+    <small>${escapeHtml([speed, time].filter(Boolean).join(" · "))}</small>
+    <small class="record-opening">${escapeHtml(g.opening)}</small></span>
     <span class="record-score">${g.accuracy == null ? state : Number(g.accuracy).toFixed(1) + "%"}
     <small>${count}</small><small class="source-badge ${source}">${platform}</small></span>`;
 }

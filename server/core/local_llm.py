@@ -13,7 +13,7 @@ Azure OpenAI's `api-key` header when the URL looks like Azure, or any header nam
 their provider just to inject the header.
 
 This is viable because every engine fact the model needs is already pre-computed into the prompt
-text by `claude_bridge` (so no tool/function-calling is required), exactly as the old
+text by `ai_coach` (so no tool/function-calling is required), exactly as the old
 `ANTHROPIC_BASE_URL`-via-CLI mode relied on.
 """
 from __future__ import annotations
@@ -23,6 +23,9 @@ import uuid
 import httpx
 
 from server import config
+
+NAME = "your own model"
+NOTE = ""
 
 # Local models are much slower than the cloud, so default to a generous timeout. Callers may
 # override (e.g. the coach summary, which produces more text).
@@ -42,6 +45,11 @@ _CONVOS: dict[str, list[dict]] = {}
 def is_enabled() -> bool:
     """True when a local-LLM base URL is configured (so the direct-HTTP path should be used)."""
     return bool((config.LOCAL_LLM_BASE_URL or "").strip())
+
+
+def status() -> dict:
+    """The setup check's line for this backend (no server URL, which can carry credentials)."""
+    return {"ok": True, "detail": "Custom model selected"}
 
 
 def _completions_url(base: str) -> str:

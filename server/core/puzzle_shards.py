@@ -20,20 +20,18 @@ import json
 import os
 import threading
 import time
-from typing import Optional
+from typing import Callable, Optional
 
 import httpx
 
 from .. import config
 
-# Band geometry — must match scripts/build_puzzle_shards.py (BAND_WIDTH/BAND_LO/BAND_HI).
-BAND_WIDTH = 100
-BAND_LO = 600
-BAND_HI = 2900  # exclusive upper edge; the last band is 2800-2900
 
 _LOCK = threading.Lock()
 # Cached manifest: {"version", "band_width", "shards": [...], "checked_at": float}. None = not loaded.
 _MANIFEST_CACHE: Optional[dict] = None
+# Called after a new shard lands. `puzzles` sets it, to reload its puzzles.
+on_new_band: Callable[[], object] = lambda: None
 
 
 # --- paths ---------------------------------------------------------------------------------------
@@ -48,13 +46,6 @@ def _band_filename(lo: int, hi: int) -> str:
 
 def _band_path(lo: int, hi: int) -> str:
     return os.path.join(config._puzzle_dir(), _band_filename(lo, hi))
-
-
-def band_bounds(rating: float) -> tuple[int, int]:
-    """The [lo, hi) band a rating falls in — clamped to the published range, like the build script."""
-    r = int(rating)
-    lo = max(BAND_LO, min(BAND_HI - BAND_WIDTH, (r // BAND_WIDTH) * BAND_WIDTH))
-    return lo, lo + BAND_WIDTH
 
 
 def _asset_url(filename: str) -> str:
@@ -212,7 +203,7 @@ def ensure_band(lo: int, hi: int) -> Optional[str]:
         _safe_remove(tmp)
         return None
 
-    _invalidate_pool()
+    on_new_band()
     return path
 
 
@@ -220,15 +211,6 @@ def _safe_remove(path: str) -> None:
     try:
         os.remove(path)
     except OSError:
-        pass
-
-
-def _invalidate_pool() -> None:
-    """Clear puzzles._downloaded_pool's cache after a new shard lands (lazy import avoids a cycle)."""
-    try:
-        from . import puzzles
-        puzzles._downloaded_pool.cache_clear()
-    except Exception:  # noqa: BLE001 - cache invalidation must never break a download
         pass
 
 
