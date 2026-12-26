@@ -72,11 +72,16 @@ def test_a_late_reply_for_the_previous_game(board, path):
 
 @pytest.mark.parametrize("game, status", [(small_games(1)[0], "ready"), (VARIANT, "error")])
 def test_the_previous_review_ends_late(board, game, status):
+    def pending(route):  # it can fail so fast that the first reply says so already
+        reply = route.fetch()
+        route.fulfill(response=reply, json={**reply.json(), "status": "pending", "error": None})
+    board.page.route("**/api/analyze", pending)
     late = LateReply(board, "**/api/analysis-status", lambda reply: reply.json()["status"] == status)
     with board.app.engine_on_hold():
         board.paste(game)
         expect(board.page.locator("#engine-depth")).to_have_text("Analyzing…")
     late.wait()
+    board.page.unroute("**/api/analyze", pending)
     board.open_saved("Rival", mistakes=2)
     board.button("Next move", exact=True).click()
     late.arrive()
