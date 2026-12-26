@@ -6,7 +6,7 @@ import pytest
 
 pytest.importorskip("playwright", reason="needs Playwright (pip install playwright)")
 
-from harness import BEFORE_MATE, KNIGHT_LOSS, QUEEN_LOSS, after, expect, game_at
+from harness import BEFORE_MATE, KNIGHT_LOSS, QUEEN_LOSS, after, expect, game_at, puzzles_by_position
 
 
 @pytest.fixture
@@ -361,8 +361,10 @@ def test_a_storm_run_and_its_review(open_board):
     again = board.button("Play again")
     board.play(puzzle.wrong_move())
     expect(combo).to_be_hidden()
+    known = puzzles_by_position()
     while True:  # every miss costs eight seconds, so the run is soon over
-        board.eventually(lambda: again.is_visible() or board.pieces() != puzzle.start.board_fen(), True, "a next step")
+        # The wrong move itself changes the board, so wait for the next puzzle or the end of the run.
+        board.eventually(lambda: again.is_visible() or known.get(board.pieces(), puzzle) != puzzle, True, "a next step")
         if again.is_visible():
             break
         puzzle = board.puzzle(other_than=puzzle)
