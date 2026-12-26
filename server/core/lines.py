@@ -155,7 +155,7 @@ def engine_line(
         "best_san": best_line_san[0] if best_line_san else None,
         "line_san": best_line_san,
         "line_uci": best.pv_uci[:12],
-        "shapes": [],  # board annotations: deferred to Phase 7
+        "shapes": [],  # board annotations: filled in below
     }
 
     # Exact endgame result for the position the side to move faces (<=7 men). Trumps the eval.

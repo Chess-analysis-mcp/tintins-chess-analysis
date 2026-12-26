@@ -128,11 +128,6 @@ _state: dict = {
 }
 
 
-def _set(**kw) -> None:
-    with _lock:
-        _state.update(kw)
-
-
 def status() -> dict:
     """Current job status: one of idle | pending | ready | error (+ error/game_id)."""
     with _lock:

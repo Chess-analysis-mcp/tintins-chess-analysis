@@ -240,14 +240,11 @@ def next_puzzle(
     exclude: Optional[set[str]] = None,
     seed: Optional[int] = None,
     difficulty: Optional[str] = None,
-    rd: Optional[float] = None,
 ) -> Optional[dict]:
     """Pick a puzzle near `rating`, theme-filtered + not in `exclude`, via a per-user seeded shuffle.
 
-    `difficulty` of "easier"/"harder" shifts the target rating by one band. `rd` is accepted for
-    signature stability but no longer affects selection (the full shard set is downloaded in the
-    background regardless). Returns the parsed puzzle (with a derived `side_to_move`) or None when
-    nothing is available.
+    `difficulty` of "easier"/"harder" shifts the target rating by one band. Returns the parsed
+    puzzle (with a derived `side_to_move`) or None when nothing is available.
     """
     target = float(rating)
     if difficulty == "easier":

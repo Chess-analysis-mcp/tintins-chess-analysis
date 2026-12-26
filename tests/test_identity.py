@@ -77,7 +77,7 @@ def test_legacy_me_games_stay_mine_after_setting_a_username():
     _set_user(lichess="LiHandle")
     _add("PasteGuy")  # a new game from the uploaded account
     _add("LiHandle", site="https://lichess.org/abc")
-    assert [history.is_my_record(r) for r in history.load_records()] == [True, True, True]
+    assert len(history.my_records()) == 3
     assert history.get_my_profile()["games_analyzed"] == 3
 
 

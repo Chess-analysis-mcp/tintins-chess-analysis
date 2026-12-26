@@ -270,28 +270,6 @@ def get_position(index: int) -> JSONResponse:
     return JSONResponse(res, status_code=status)
 
 
-@router.post("/legal-moves")
-def legal_moves(body: FenBody) -> JSONResponse:
-    """Legal destination map for a FEN (parity/validation against client-side chess.js)."""
-    try:
-        board = chess.Board(body.fen)
-    except ValueError as exc:
-        return JSONResponse({"error": f"Invalid FEN: {exc}"}, status_code=400)
-
-    dests: dict[str, list[str]] = {}
-    for mv in board.legal_moves:
-        dests.setdefault(chess.square_name(mv.from_square), []).append(
-            chess.square_name(mv.to_square)
-        )
-    return JSONResponse(
-        {
-            "dests": dests,
-            "turn": "white" if board.turn == chess.WHITE else "black",
-            "check": board.is_check(),
-        }
-    )
-
-
 @router.post("/evaluate")
 def evaluate(body: EvaluateBody) -> JSONResponse:
     """Evaluate a candidate move — the SAME path the terminal's get_engine_line uses."""

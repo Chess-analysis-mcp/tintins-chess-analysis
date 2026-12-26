@@ -894,16 +894,6 @@ def identity_configured(data_dir: Optional[str] = None) -> bool:
     return any((ids.get(k) or {}).get("aliases") for k in {my_player_id(data_dir), _LEGACY_SELF_ID})
 
 
-def is_my_record(record: dict, data_dir: Optional[str] = None) -> bool:
-    """Whether this game is the user's, judged at READ time against the CURRENT identity config.
-
-    A record keyed by a raw handle (e.g. a chess.com game recorded before that handle was added in
-    Settings) still counts once the handle resolves to "me", as do games an upload filed under "me"
-    before any username was set.
-    """
-    return _me_matcher(data_dir)[1](record)
-
-
 def my_records(data_dir: Optional[str] = None) -> list[dict]:
     """The user's games: those resolving to "me", or the whole history if no handle is configured.
 

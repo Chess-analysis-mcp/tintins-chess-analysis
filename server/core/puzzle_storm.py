@@ -107,7 +107,6 @@ def _serve(run: StormRun, *, now: float) -> Optional[dict]:
         run._target_rating(),
         exclude=run.run_seen,
         seed=run.seed + run.score,  # vary order as the run progresses
-        rd=None,
     )
     if not puzzle:
         return None

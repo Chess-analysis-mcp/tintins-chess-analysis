@@ -26,10 +26,6 @@ import httpx
 
 from .. import config
 
-# Band geometry — must match scripts/build_puzzle_shards.py (BAND_WIDTH/BAND_LO/BAND_HI).
-BAND_WIDTH = 100
-BAND_LO = 600
-BAND_HI = 2900  # exclusive upper edge; the last band is 2800-2900
 
 _LOCK = threading.Lock()
 # Cached manifest: {"version", "band_width", "shards": [...], "checked_at": float}. None = not loaded.
@@ -48,13 +44,6 @@ def _band_filename(lo: int, hi: int) -> str:
 
 def _band_path(lo: int, hi: int) -> str:
     return os.path.join(config._puzzle_dir(), _band_filename(lo, hi))
-
-
-def band_bounds(rating: float) -> tuple[int, int]:
-    """The [lo, hi) band a rating falls in — clamped to the published range, like the build script."""
-    r = int(rating)
-    lo = max(BAND_LO, min(BAND_HI - BAND_WIDTH, (r // BAND_WIDTH) * BAND_WIDTH))
-    return lo, lo + BAND_WIDTH
 
 
 def _asset_url(filename: str) -> str:

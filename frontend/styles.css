@@ -560,14 +560,6 @@ main {
 .movelist .ply:not(.empty):hover { background: var(--panel2); }
 .movelist .ply.active { background: var(--accent); color: #fff; font-weight: 600; }
 
-/* --- classification glyphs (?!, ?, ??, ✓) ------------------------------- */
-.glyph { font-weight: 700; font-size: 11px; line-height: 1; }
-.glyph.inaccuracy { color: var(--inaccuracy); }
-.glyph.mistake { color: var(--mistake); }
-.glyph.blunder { color: var(--blunder); }
-.glyph.best { color: var(--best); }
-.ply.active .glyph { color: #fff; }
-
 .mistakes { list-style: none; margin: 0 0 24px; padding: 0; }
 .mistakes li {
   background: var(--panel);
@@ -730,7 +722,6 @@ body.history-hidden .history-col { display: none; }
   background: var(--panel2); color: var(--text); border: 1px solid #000;
   border-radius: 6px; padding: 6px 10px; cursor: pointer; font-size: 13px;
 }
-.auto-open-toggle { font-size: 12px; }
 
 /* Paste-PGN mode (so Chess.com users can analyze without the Lichess fetch). */
 .paste-form { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
@@ -1092,7 +1083,6 @@ body.puzzle-mode #board.shake { animation: pz-shake 0.36s ease-in-out 1; }
 /* In puzzle mode, collapse the dense analysis layout to board + slim rail. */
 body.puzzle-mode #evalbar,
 body.puzzle-mode #graph-wrap,
-body.puzzle-mode .controls,
 body.puzzle-mode #scoreboard,
 body.puzzle-mode .board-col > #status,
 body.puzzle-mode .side-col,
@@ -1426,7 +1416,6 @@ body.puzzle-mode .board-col { overflow: visible; max-height: none; }
   flex-wrap: wrap;
   margin-top: 8px;
 }
-.pz-statcard-h { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
 .pz-weak-theme {
   background: var(--panel2);
   border-radius: 6px;
