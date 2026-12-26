@@ -71,6 +71,11 @@ REM NOT stop at its username prompt (that would hang first-run - the server woul
 REM username is collected on the app's first-run screen instead.
 set "CHESS_NONINTERACTIVE=1"
 powershell -ExecutionPolicy Bypass -File install.ps1
+REM Setup failed: keep the window open so its message can be read, and don't start a broken app.
+if errorlevel 1 (
+  pause
+  exit /b 1
+)
 set "CHESS_NONINTERACTIVE="
 set "PATH=%USERPROFILE%\.local\bin;%PATH%"
 

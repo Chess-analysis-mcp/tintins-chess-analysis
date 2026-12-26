@@ -65,7 +65,15 @@ if (Get-Command uv -ErrorAction SilentlyContinue) {
 # Built before Stockfish so the download fallback below can run via `uv run python`.
 Progress 25 "Downloading Python & dependencies (largest step)..."
 Info "Setting up the Python environment with uv (first run downloads Python + deps)..."
+$FirstSetup = -not (Test-Path ".venv")
 uv sync
+if ($LASTEXITCODE -ne 0) {
+    # The launcher skips this installer once .venv exists, so don't leave a half-built one behind.
+    if ($FirstSetup) { Remove-Item -Recurse -Force ".venv" -ErrorAction SilentlyContinue }
+    Warn "Couldn't set up the Python environment - see the uv error above."
+    Warn "Check your internet connection, then try again."
+    exit 1
+}
 Ok "Environment ready"
 Progress 70 "Environment ready"
 
