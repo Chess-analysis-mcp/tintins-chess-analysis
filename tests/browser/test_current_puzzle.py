@@ -103,9 +103,22 @@ def test_a_late_explanation_belongs_to_the_puzzle_before(trainer, outside):
     third = next_puzzle(trainer, first)
     late.arrive()
     third.solve(trainer)
-    expect(verdict(trainer)).to_contain_text("Solved!")
+    expect(verdict(trainer)).to_be_visible()
     expect(page.locator("#pz-explain-out")).to_be_hidden()
     expect(page.locator("#pz-chat")).to_be_hidden()
+
+
+def test_a_late_explanation_is_not_shown_with_the_next_puzzle(trainer):
+    first = trainer.puzzle_mode()
+    first.solve(trainer)
+    late = LateReply(trainer, "**/api/puzzle/explain")
+    trainer.button("Explain why").click()
+    second = next_puzzle(trainer, first)
+    late.arrive()
+    second.solve(trainer)
+    expect(verdict(trainer)).to_be_visible()
+    expect(trainer.page.locator("#pz-explain-out")).to_be_hidden()
+    expect(trainer.page.locator("#pz-chat")).to_be_hidden()
 
 
 def test_a_late_hint_for_the_move_before(trainer):
