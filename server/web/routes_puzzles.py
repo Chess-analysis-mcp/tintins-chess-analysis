@@ -348,18 +348,6 @@ def storm_next() -> JSONResponse:
     return JSONResponse(puzzle_storm.next_puzzle(state))
 
 
-@router.get("/puzzle/storm/state")
-def storm_state() -> JSONResponse:
-    """The live storm scoreboard + personal bests (for the timer/scoreboard + a between-runs card)."""
-    if not config.PUZZLES_ENABLED:
-        return _disabled()
-    state = puzzle_rating.load_state()
-    view = puzzle_storm.state_view()
-    view["high"] = state.get("storm_high", 0)
-    view["best_combo_ever"] = state.get("storm_best_combo", 0)
-    return JSONResponse(view)
-
-
 @router.get("/puzzle/storm/review")
 def storm_review() -> JSONResponse:
     """The finished run's per-puzzle log (id/fen/themes/result), for the post-run review list.

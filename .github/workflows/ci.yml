@@ -35,7 +35,8 @@ jobs:
           REQUIRE_BROWSER: "1" # fail rather than skip if the browser didn't install
         run: |
           uv run --extra dev --extra browser playwright install --with-deps --only-shell chromium
-          uv run --extra dev --extra browser pytest
+          uv run --extra dev --extra browser pytest --ignore=tests/browser
+          uv run --extra dev --extra browser pytest tests/browser -n 4
 
       # The runner's own Node is enough: these tests use no packages.
       - name: Run the browser logic tests

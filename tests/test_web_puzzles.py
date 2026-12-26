@@ -133,8 +133,6 @@ def test_storm_start_serves_a_puzzle_and_scoreboard(client):
     assert view["score"] == 0 and view["remaining"] > 0
     assert view["puzzle"]["id"] and view["puzzle"]["side_to_move"] in ("white", "black")
     assert "moves" not in view["puzzle"]  # never leak the solution
-    st = client.get("/api/puzzle/storm/state").json()
-    assert st["active"] is True and "high" in st
 
 
 def test_storm_full_solve_scores_then_next(client):
@@ -159,7 +157,7 @@ def test_storm_wrong_move_records_a_miss(client):
 def test_storm_end_persists_and_clears(client):
     client.post("/api/puzzle/storm/start")
     assert client.post("/api/puzzle/storm/end").json()["ended"] is True
-    assert client.get("/api/puzzle/storm/state").json()["active"] is False
+    assert client.post("/api/puzzle/storm/move", json={"uci": "e2e4"}).json()["error"] == "No active storm."
 
 
 def test_storm_leaves_the_trainers_puzzle_alone(client, monkeypatch):
