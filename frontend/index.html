@@ -525,8 +525,7 @@
               <span class="set-opt" id="set-elo-label"></span></span>
             <input id="set-elo" type="range" min="400" max="2400" step="50" value="1200" />
             <div class="set-slider-ends"><span>More forgiving</span><span>Stricter</span></div>
-            <span class="set-hint">Higher flags subtler mistakes (and searches deeper); lower flags only
-              clearer blunders.</span>
+            <span class="set-hint">Higher flags subtler mistakes; lower flags only clearer blunders.</span>
           </div>
 
           <label class="set-field">
@@ -606,8 +605,8 @@
             <details class="set-more">
               <summary>More info</summary>
               <p class="set-hint">Off (default), the board only answers this computer (it binds to
-                127.0.0.1). On, it binds to 0.0.0.0, so anyone on your network could reach it and use
-                your AI coach, and the local-only request guard is turned off. <b>If this computer has
+                127.0.0.1). On, it binds to 0.0.0.0, so other devices on your network can reach it.
+                They must scan the Phone QR code before they can use it, but the connection isn't encrypted. <b>If this computer has
                 a public IP (port forwarding, a cloud VM, a direct internet connection), this exposes
                 the board to the whole internet</b>, not just your network.</p>
             </details>
