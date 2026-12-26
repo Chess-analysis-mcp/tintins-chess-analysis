@@ -463,3 +463,111 @@ def test_the_trainer_after_a_storm_review(open_board, tmp_path):
     known[board.pieces()].solve(board)
     expect(verdict(board)).to_contain_text("Solved!")
     expect(page.locator("#pz-next")).to_have_text("Next puzzle →")
+
+
+@pytest.mark.parametrize("path", ["start", "move", "next"])
+def test_back_to_the_trainer_during_a_storm_request(trainer, path):
+    page = trainer.page
+    trainer.puzzle_mode()
+    late = LateReply(trainer, f"**/api/puzzle/storm/{path}")
+    page.locator("#pz-mode-storm").click()
+    trainer.shows(chess.Board())
+    trainer.button("Start storm").click()
+    if path != "start":
+        trainer.play(trainer.puzzle().wrong_move())
+    late.wait()
+    with page.expect_response("**/api/puzzle/next*") as reply:
+        page.locator("#pz-mode-solve").click()
+    puzzle = next(p for p in puzzles_by_position().values() if p.id == reply.value.json()["id"])
+    trainer.shows(puzzle.start)
+    late.arrive()
+    untouched(trainer, puzzle)
+    expect(page.locator("#pz-storm")).to_be_hidden()
+    puzzle.solve(trainer)
+    expect(verdict(trainer)).to_contain_text("Solved!")
+
+
+@pytest.mark.parametrize("path", ["move", "next"])
+def test_the_clock_runs_out_during_a_storm_request(open_board, path):
+    board = open_board(env={"CHESS_PUZZLE_STORM_DURATION": "8" if path == "move" else "12"})
+    page = board.page
+    puzzle = start_storm(board)
+    late = LateReply(board, f"**/api/puzzle/storm/{path}")
+    board.play(puzzle.line[0] if path == "move" else puzzle.wrong_move())  # a miss costs eight seconds
+    late.wait()
+    expect(board.button("Play again")).to_be_visible()
+    message = page.locator("#pz-storm-msg").inner_text()
+    late.arrive()
+    settles(board, chess.Board())
+    expect(page.locator("#pz-storm-msg")).to_have_text(message)
+    expect(page.locator("#pz-storm-clock")).to_have_text("0:00")
+    expect(board.button("Play again")).to_be_visible()
+
+
+def test_back_to_the_storm_results_before_the_solution_arrives(open_board):
+    board = open_board(env={"CHESS_PUZZLE_STORM_DURATION": "9"})
+    page = board.page
+    puzzle = start_storm(board)
+    board.play(puzzle.wrong_move())
+    late = LateReply(board, "**/api/puzzle/solution*")
+    row = page.locator("#pz-storm-review-list").get_by_role("button")
+    row.click()
+    board.shows(puzzle.start)
+    late.wait()
+    board.button("Back to results").click()
+    late.arrive()
+    settles(board, chess.Board(), 1000)
+    expect(page.locator("#pz-storm-msg")).to_contain_text("You solved 0 · 1 missed")
+    expect(row).to_have_count(1)
+    board.button("Play again").click()
+    board.puzzle()
+
+
+def test_storm_goes_on_after_a_failed_request_for_the_next_puzzle(trainer):
+    page = trainer.page
+    trainer.expect_error("/api/puzzle/storm/next")
+    first = start_storm(trainer)
+    page.route("**/api/puzzle/storm/next", lambda route: route.abort(), times=2)
+    trainer.play(first.wrong_move())
+    expect(status(trainer)).to_have_text("Couldn't load the next puzzle.")
+    second = trainer.puzzle(other_than=first)
+    expect(status(trainer)).to_have_text("")
+    second.solve(trainer)
+    expect(page.locator("#pz-storm-score")).to_have_text("1")
+
+
+def test_bonus_time_is_shown_for_its_full_time(trainer):
+    page = trainer.page
+    puzzle = start_storm(trainer)
+
+    def with_bonus(route):  # as every fifth solve in a row gives
+        reply = route.fetch()
+        facts = reply.json()
+        route.fulfill(response=reply, json={**facts, "time_bonus": 5.0 if facts["puzzle_done"] else 0})
+
+    page.route("**/api/puzzle/storm/move", with_bonus)
+    page.evaluate("""() => new MutationObserver((changes) => {
+      for (const { addedNodes, removedNodes } of changes) {
+        if ([...addedNodes].some((n) => n.className === "pz-storm-bonus")) window.bonusFrom = performance.now();
+        if ([...removedNodes].some((n) => n.className === "pz-storm-bonus")) window.bonusFor = performance.now() - bonusFrom;
+      }
+    }).observe(document.getElementById("pz-storm"), { childList: true, subtree: true })""")
+    puzzle.solve(trainer)
+    expect(page.locator(".pz-storm-bonus")).to_have_text("+5s")
+    assert trainer.eventually(lambda: page.evaluate("window.bonusFor"), bool, "the end of the label") >= 890
+    expect(page.locator("#pz-storm-clock")).to_have_text(re.compile(r"^\d:\d\d$"))
+
+
+def test_a_reload_during_storm_does_not_turn_its_puzzle_into_a_rated_one(trainer):
+    page = trainer.page
+    puzzle = long_puzzle(trainer)
+    puzzle.solve(trainer, moves=1)
+    trainer.shows(puzzle.at(2))
+    page.locator("#pz-mode-storm").click()
+    trainer.shows(chess.Board())
+    trainer.button("Start storm").click()
+    trainer.puzzle()
+    trainer.reload()
+    trainer.shows(puzzle.at(2))  # the trainer's own puzzle, where it was left
+    expect(status(trainer)).to_contain_text("Resumed")
+    expect(page.locator("#pz-rating")).to_have_text("Puzzle · 1500")

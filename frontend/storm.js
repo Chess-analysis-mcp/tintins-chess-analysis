@@ -61,7 +61,12 @@ async function serveNext() {
   const mine = run;
   const view = await getJson("/api/puzzle/storm/next").catch(() => null);
   if (run !== mine) return;
-  if (!view) return say("Couldn't load the next puzzle.");
+  if (!view) { // keep trying until the clock runs out
+    say("Couldn't load the next puzzle.");
+    await sleep(1000);
+    if (run === mine) serveNext();
+    return;
+  }
   if (view.ended || !view.puzzle) return finishRun(view);
   showScore(view);
   start(view.puzzle);
@@ -112,20 +117,16 @@ function fmtClock(secs) {
 }
 
 function showClock(remaining) {
-  $("pz-storm-clock").textContent = fmtClock(remaining);
+  $("pz-storm-clock").firstChild.data = fmtClock(remaining); // only the time: floatBonus adds a label
   $("pz-storm-clock").classList.toggle("low", remaining <= 10);
 }
 
 // The clock hit zero here. The server ends the run and has the final score.
-function tick() {
+async function tick() {
   const remaining = (run.deadline - Date.now()) / 1000;
   showClock(remaining);
   if (remaining > 0) return;
   clearInterval(clock);
-  timeUp();
-}
-
-async function timeUp() {
   const mine = run;
   const view = await getJson("/api/puzzle/storm/next").catch(() => ({}));
   if (run === mine) finishRun(view);
