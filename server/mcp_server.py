@@ -24,10 +24,7 @@ from server.core import lichess
 from server.core import lifecycle
 from server.core import lines
 from server.core import puzzle_flow
-from server.core import puzzle_mistakes
-from server.core import puzzle_rating
 from server.core import puzzle_session
-from server.core import puzzles as puzzles_mod
 from server.core import session as session_mod
 from server.core import settings
 from server.web import jobs
@@ -241,8 +238,9 @@ def next_puzzle(
             several. Ignored when `weakness` is set.
         difficulty: "easier" or "harder" to nudge the target rating one band from yours.
         weakness: Bias selection toward the user's weak themes (from game history + puzzle stats).
-        source: "lichess" (curated tactics, rated) or "your_games" (a position you blundered in a
-            past game, engine-validated + unrated; needs Stockfish).
+        source: "lichess" (curated tactics, rated; one of the user's own mistakes is mixed in now
+            and then, unless they turned that off or `difficulty` is set) or "your_games" (a position
+            you blundered in a past game, engine-validated + unrated; needs Stockfish).
 
     Returns the position (`fen` the solver faces, `side_to_move`), `themes`, the puzzle `rating`
     (curated only), your `your_rating`, and an `id`. Solve it with `solve_puzzle`.
@@ -250,17 +248,12 @@ def next_puzzle(
     lifecycle.touch()
     if not config.PUZZLES_ENABLED:
         return {"error": "Puzzle mode is disabled (CHESS_PUZZLES=0)."}
-    state = puzzle_rating.load_state()
+    try:
+        puzzle, state, themes = puzzle_flow.next_puzzle(theme, difficulty, weakness, source)
+    except puzzle_flow.NoPuzzle as exc:
+        return {"error": str(exc)}
 
-    if source == "your_games":
-        if not config.find_stockfish():
-            return {"error": "Mistake puzzles need Stockfish to check your moves."}
-        puzzle = puzzle_mistakes.next_mistake_puzzle(state)
-        if not puzzle:
-            return {"error": "No mistake puzzles yet - analyse some of your games first."}
-        puzzle_session.set_current(puzzle)
-        puzzle_mistakes.mark_mistake_served(state, puzzle["key"])
-        puzzle_rating.save_state(state)
+    if puzzle.get("source") == "your_games":
         opp = puzzle.get("black") if puzzle.get("reviewed_side") == "white" else puzzle.get("white")
         return {
             "id": puzzle["id"],
@@ -281,23 +274,6 @@ def next_puzzle(
             ),
         }
 
-    themes = None
-    if weakness:
-        themes = puzzles_mod.weakness_themes(state) or None
-    elif theme:
-        themes = [t.strip() for t in theme.split(",") if t.strip()] or None
-    puzzle = puzzles_mod.next_puzzle(
-        state["rating"],
-        themes=themes,
-        exclude=set(state.get("seen_ids", [])),
-        seed=state.get("user_seed"),
-        difficulty=difficulty,
-    )
-    if not puzzle:
-        return {"error": "No puzzles available."}
-    puzzle_rating.mark_seen(state, puzzle["id"])
-    puzzle_rating.save_state(state)
-    puzzle_session.set_current(puzzle)
     return {
         "id": puzzle["id"],
         "source": "lichess",
@@ -306,7 +282,7 @@ def next_puzzle(
         "themes": puzzle.get("themes", []),
         "rating": int(round(float(puzzle.get("rating", 1500)))),
         "your_rating": int(round(state["rating"])),
-        "trained_themes": themes or [],
+        "trained_themes": themes,
         "note": (
             "Show the user the side to move and ask them to find the best move (do NOT reveal the "
             "solution - it isn't provided). Pass their move(s) to solve_puzzle (UCI or SAN). For a "
@@ -321,8 +297,8 @@ def solve_puzzle(moves: str, explain: bool = True) -> dict:
 
     Drives the SAME shared puzzle session as the web board. Accepts UCI ("g1f3") or SAN ("Nf3"),
     one move or a whole line (space/comma separated) — for a multi-move puzzle the opponent's forced
-    replies are auto-played between the user's moves. A wrong move fails the puzzle (Lichess-style)
-    and, for curated puzzles, updates the Glicko rating once.
+    replies are auto-played between the user's moves. The first wrong move counts as a miss, which
+    costs rating on a curated puzzle, but the user can keep trying.
 
     Args:
         moves: The user's move(s), UCI or SAN, e.g. "Nf3" or "g1f3 f1c4".
@@ -330,8 +306,9 @@ def solve_puzzle(moves: str, explain: bool = True) -> dict:
             verified solution line, and a verdict on each move the user tried) so you can explain
             WHY the solution works / why their move failed — narrate it yourself, don't re-derive.
 
-    Returns `{correct, is_complete, ...}`: on completion, the `rating` delta (curated) and, when
-    `explain`, a `coach_facts` string to ground your explanation. If the puzzle isn't finished
+    Returns `{correct, is_complete, ...}`: on a wrong move or completion, the `outcome` ("failed",
+    "solved_after_miss", "solved_with_hints" or "solved_first_try"), the `rating` delta (curated) and,
+    when `explain`, a `coach_facts` string to ground your explanation. If the puzzle isn't finished
     (a correct but non-final move), call `solve_puzzle` again with the next move.
     """
     lifecycle.touch()
@@ -347,39 +324,26 @@ def solve_puzzle(moves: str, explain: bool = True) -> dict:
     if not tokens:
         return {"error": "No move given."}
 
-    is_mistake = prog.puzzle.get("source") == "your_games"
-    if is_mistake:
-        # Mistake puzzles are single-move, eval-threshold, unrated.
-        out = puzzle_flow.apply_mistake_move(prog, tokens[0])
-    else:
-        out = puzzle_flow.apply_solver_moves(prog, tokens)
-
-    result: dict = dict(out)
-    solved = bool(out.get("is_complete")) and not out.get("failed")
-    if out.get("is_complete") or out.get("failed"):
-        result["outcome"] = _solve_outcome(prog, solved)
+    result = puzzle_flow.play(prog, tokens)
+    if "outcome" in result:
         if explain:
-            result["coach_facts"] = _coach_facts(prog, result["outcome"], is_mistake)
+            result["coach_facts"] = _coach_facts(prog, result["outcome"])
             result["note"] = (
-                "Explain the result to the user grounded in coach_facts: name the motif on a solve, "
-                "or refute their move then teach the idea on a miss. Then offer next_puzzle."
+                "Explain the result to the user grounded in coach_facts: name the motif, and refute "
+                "any wrong move they tried. Then offer next_puzzle."
+                if result["is_complete"] else
+                "Explain why their move fails, grounded in coach_facts. They can try again with "
+                "solve_puzzle, so don't give the solution away unless they ask for it."
             )
-    elif out.get("correct"):
+    elif result["correct"]:
         result["note"] = "Correct so far - ask for the next move and call solve_puzzle again."
     return result
 
 
-def _solve_outcome(prog, solved: bool) -> str:
-    """Map the finished attempt onto the coach's outcome vocabulary."""
-    if not solved:
-        return "failed"
-    return "solved_with_hints" if prog.hints_used > 0 else "solved_first_try"
-
-
-def _coach_facts(prog, outcome: str, is_mistake: bool) -> str:
+def _coach_facts(prog, outcome: str) -> str:
     """The engine-grounded facts block for the caller to narrate. Best-effort -> '' on any error."""
     try:
-        if is_mistake:
+        if prog.puzzle.get("source") == "your_games":
             return ai_coach._mistake_facts(prog.puzzle, prog.tried)
         return ai_coach._puzzle_facts(prog.puzzle, outcome, tried=prog.tried)
     except Exception:  # pragma: no cover - facts are optional, never break the tool

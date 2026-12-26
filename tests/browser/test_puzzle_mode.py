@@ -50,7 +50,7 @@ def test_solving_a_puzzle(trainer):
     expect(rating(trainer)).to_have_text("Puzzle · 1500")
     puzzle.solve(trainer)
     expect(verdict(trainer)).to_contain_text("Solved!")
-    expect(verdict(trainer)).to_contain_text("1500 → 1")
+    expect(verdict(trainer)).to_contain_text(re.compile(r"1500 → 1\d+ \(\+\d+\)$"))
     trainer.shows(puzzle.at(len(puzzle.line)))
     rating_becomes(trainer, lambda r: r > 1500, "a higher rating")
     expect(page.locator("#pz-streak")).to_contain_text("streak 1")
@@ -64,7 +64,7 @@ def test_solving_after_a_miss_costs_rating(trainer):
     expect(trainer.page.locator("#pz-status")).to_contain_text("Not quite")
     trainer.shows(puzzle.start)  # the piece goes back
     puzzle.solve(trainer)
-    expect(verdict(trainer)).to_contain_text(re.compile("after a miss", re.I))
+    expect(verdict(trainer)).to_contain_text(re.compile(r"Solved after a miss  1500 → 1\d+ \(-\d+\)$"))
     rating_becomes(trainer, lambda r: r < 1500, "a lower rating")
 
 
@@ -248,7 +248,7 @@ def test_practising_my_own_mistakes(board):
     expect(page.locator("#pz-status")).to_contain_text("Still drops too much")
     board.shows(position)
     board.play(better)
-    expect(verdict(board)).to_contain_text("Better move found")
+    expect(verdict(board)).to_have_text("✓ Solved after a miss")
     expect(page.get_by_text("replay in full game")).to_be_visible()
     expect(rating(board)).to_have_text("Puzzle · 1500")  # never rated
 

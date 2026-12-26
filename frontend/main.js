@@ -123,13 +123,11 @@ let puzzleConfigCache = null; // /api/puzzle/config result (rating, has_engine, 
 let puzzleData = null; // current puzzle {id, fen, moves(not sent), side_to_move, ...}
 let puzzleSolveColor = "white";
 let puzzleDone = false; // true once solved/failed/given-up (board locked, result shown)
-let puzzleFailed = false; // user played a wrong move
-let puzzleHinted = false;
 let puzzleAnimations = true; // Settings toggle: play the board solve/miss animations vs. text only
 let puzzleAutoAdvance = false; // Settings toggle: auto-load the next puzzle a beat after a solve (default off)
 let puzzleAdvanceTimer = null; // pending auto-advance timeout handle (cancelled on any nav/interaction)
 // The rating summary from the FIRST wrong move (which already applied the Glicko loss). Kept so the
-// final "Solved (after a miss)" card can surface that the rating already moved, rather than looking
+// final "Solved after a miss" card can surface that the rating already moved, rather than looking
 // like nothing happened. Reset on each new puzzle.
 let puzzleMissRating = null;
 let puzzleBusy = false; // true while animating a forced reply (ignore input)
@@ -924,17 +922,10 @@ function updateNav() {
 const escapeHtml = (s) =>
   s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
 
-// Themes that describe a puzzle's length/format/phase/outcome, not a tactical motif — mirrors
-// `_STORM_NON_MOTIF_THEMES` in ai_coach.py so a review row labels the real motif (fork/pin/…)
-// rather than "middlegame". Falls back to the raw themes when nothing tactical is tagged.
-const NON_MOTIF_THEMES = new Set([
-  "oneMove", "short", "long", "veryLong", "master", "masterVsMaster", "superGM",
-  "opening", "middlegame", "endgame",
-  "rookEndgame", "bishopEndgame", "knightEndgame", "pawnEndgame", "queenEndgame", "queenRookEndgame",
-  "crushing", "advantage", "equality", "mate",
-]);
+// The tactical motifs among a puzzle's themes (fork, pin...), without tags like "middlegame". Falls back
+// to the raw themes when nothing tactical is tagged.
 function motifThemes(themes) {
-  const t = (themes || []).filter((x) => x && !NON_MOTIF_THEMES.has(x) && !/^mateIn\d/.test(x));
+  const t = (themes || []).filter((x) => x && !puzzleConfigCache?.non_motif_themes?.includes(x) && !/^mateIn\d/.test(x));
   return t.length ? t : (themes || []).filter((x) => x && !/^mateIn\d/.test(x));
 }
 
@@ -3476,8 +3467,6 @@ async function resumeCurrentPuzzle() {
   };
   puzzleSource = puzzleData.source;
   puzzleDone = false;
-  puzzleFailed = !!cur.failed;
-  puzzleHinted = !!cur.hinted;
   puzzleMissRating = null;
   puzzleBusy = false;
   puzzleChatReset();
@@ -3496,7 +3485,7 @@ async function resumeCurrentPuzzle() {
   updatePuzzleStats(cur.your_rating, puzzleStreak);
   chess.load(cur.fen);
   renderPuzzleBoard(true);
-  pzStatus(puzzleFailed ? "Resumed — keep trying, or press Show solution." : "Resumed your puzzle.");
+  pzStatus(cur.failed ? "Resumed — keep trying, or press Show solution." : "Resumed your puzzle.");
   return true;
 }
 
@@ -3537,8 +3526,6 @@ function applyPuzzle(p) {
   const myGen = ++puzzleGen; // this is now the current puzzle; older handlers are superseded
   puzzleData = p;
   puzzleDone = false;
-  puzzleFailed = false;
-  puzzleHinted = false;
   puzzleMissRating = null;
   puzzleBusy = true;
   // Mistake puzzles: seed with a grey "you played" arrow of the move the player actually made in
@@ -3720,7 +3707,6 @@ async function onPuzzleMove(orig, dest) {
     if (myGen !== puzzleGen) return;
     chess.undo();
     puzzleLastMove = null;
-    puzzleFailed = true;
     // Mistake puzzles: show the engine's refutation of the move they tried, as red arrows.
     if (res.source === "your_games" && (res.refutation_uci || []).length) {
       puzzleShapes = res.refutation_uci
@@ -3746,12 +3732,11 @@ async function onPuzzleMove(orig, dest) {
   if (res.is_complete) {
     // Celebratory green for a clean solve, calmer amber when it took a miss — matches the verdict
     // colour so the board and the text tell the same story, and a little confetti off the piece.
-    const kind = puzzleFailed ? "part" : "ok";
+    const kind = res.outcome === "solved_after_miss" ? "part" : "ok";
     blinkSquare(dest, kind);
     spawnConfetti(dest, kind);
     puzzleDone = true;
     renderPuzzleBoard(false);
-    const outcome = puzzleFailed || puzzleHinted ? "solved_with_hints" : "solved_first_try";
     // Own-game puzzles: the player's own just-played move is the "line" — the step-through shows
     // their move from the mistake position (no stored server line exists for them). Label it with
     // the move they actually played (`mv.san`), NOT `res.better_move_san`: any move under the
@@ -3760,7 +3745,7 @@ async function onPuzzleMove(orig, dest) {
       puzzleData.source === "your_games"
         ? { base: puzzleData.solve_fen, ucis: [uci], sans: [mv.san] }
         : null;
-    finishPuzzle(outcome, res.rating, null, revealedLine);
+    finishPuzzle(res.outcome, res.rating, null, revealedLine);
     puzzleBusy = false;
     return;
   }
@@ -3768,7 +3753,7 @@ async function onPuzzleMove(orig, dest) {
   // Correct, more to come: play the forced reply, then hand the move back.
   await sleep(280);
   if (myGen !== puzzleGen) return;
-  const reply = res.opponent_reply_uci;
+  const reply = res.steps[0].opponent_reply_uci;
   if (reply) {
     chess.move({ from: reply.slice(0, 2), to: reply.slice(2, 4), promotion: reply.slice(4) || undefined });
     puzzleLastMove = [reply.slice(0, 2), reply.slice(2, 4)];
@@ -4182,8 +4167,6 @@ function openStormReview(entry) {
     _outcome: entry.solved ? "solved_first_try" : "failed",
     _yourMove: entry.your_move || null,
   };
-  puzzleFailed = !entry.solved;
-  puzzleHinted = false;
   puzzleMissRating = null;
   puzzleChatReset();
   puzzleSolveColor = entry.side_to_move || "white";
@@ -4451,8 +4434,6 @@ function capturePrevPuzzle() {
   prevPuzzleSnapshot = {
     data: puzzleData,
     shapes: puzzleShapes,
-    failed: puzzleFailed,
-    hinted: puzzleHinted,
     solveColor: puzzleSolveColor,
     missRating: puzzleMissRating,
     fen: chess.fen(),
@@ -4487,8 +4468,6 @@ function restorePrevPuzzle() {
   puzzleDone = true;
   puzzleData = s.data;
   puzzleShapes = s.shapes;
-  puzzleFailed = s.failed;
-  puzzleHinted = s.hinted;
   puzzleSolveColor = s.solveColor;
   puzzleMissRating = s.missRating;
   puzzleLastMove = s.lastMove;
@@ -4542,7 +4521,7 @@ function finishPuzzle(outcome, ratingSummary, yourMove, revealedLine) {
   $("pz-result").hidden = false;
 
   const solved = outcome !== "failed";
-  const clean = solved && !puzzleFailed; // green only when solved with no wrong move
+  const clean = solved && outcome !== "solved_after_miss"; // green only when solved with no wrong move
   const isMine = puzzleData.source === "your_games";
   const verdict = $("pz-verdict");
   // Three states, so a correct final attempt never wears the same red as a genuine failure:
@@ -4551,11 +4530,9 @@ function finishPuzzle(outcome, ratingSummary, yourMove, revealedLine) {
   let head;
   if (isMine) {
     // Coaching tone: these are the player's own past positions, not pass/fail tactics, and unrated.
-    head = solved
-      ? clean ? "✓ Better than your game move!" : "✓ Better move found (after a try)"
-      : "Solution shown";
+    head = solved ? (clean ? "✓ Better than your game move!" : "✓ Solved after a miss") : "Solution shown";
   } else {
-    head = solved ? (clean ? "✓ Solved!" : "✓ Solved (after a miss)") : "Solution shown";
+    head = solved ? (clean ? "✓ Solved!" : "✓ Solved after a miss") : "Solution shown";
     // The rating may have been applied on the FIRST wrong move (Lichess-style), so the completion
     // itself returns no fresh summary. Fall back to that stored miss summary so a solve-after-miss
     // still shows the rating already moved — otherwise it looks like the miss cost nothing.
@@ -4586,7 +4563,7 @@ function finishPuzzle(outcome, ratingSummary, yourMove, revealedLine) {
     replay.hidden = false;
     replay.onclick = (e) => { e.preventDefault(); replayMistake(puzzleData); };
   } else {
-    const themes = (puzzleData.themes || []).filter((t) => !/^mateIn\d|^oneMove$|^short$|^long$/.test(t));
+    const themes = motifThemes(puzzleData.themes);
     $("pz-theme").innerHTML = themes.length ? "Theme: <b>" + themes.slice(0, 3).join(", ") + "</b>" : "";
     $("pz-replay").hidden = true;
   }
@@ -4740,7 +4717,6 @@ async function puzzleHint() {
     return;
   }
   if (res && res.from_square) {
-    puzzleHinted = true;
     puzzleShapes = [{ orig: res.from_square, brush: "blue" }];
     drawArrows();
     pzStatus("Hint: move the piece on " + res.from_square + " (this attempt is now unrated).");

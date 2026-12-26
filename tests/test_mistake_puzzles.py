@@ -191,7 +191,7 @@ def test_next_mistake_puzzle_attaches_setup_and_drops_pgn(monkeypatch):
     assert "pgn" not in chosen  # the raw PGN is not carried into the session/response
 
 
-# --- multi-solution acceptance + Glicko is never touched (route helper) --------------------------
+# --- multi-solution acceptance + Glicko is never touched --------------------------
 
 def _engine(swing, **extra):
     m = {"win_swing": swing, "better_move_san": "Nf3", "is_engine_best": True,
@@ -201,37 +201,37 @@ def _engine(swing, **extra):
 
 
 def test_mistake_move_accepts_below_threshold_and_never_rates(monkeypatch):
-    from server.web import routes_puzzles as rp
+    from server.core import puzzle_flow as flow
     from server.core import puzzle_session
 
     puzzle = {"id": "g1:white:3", "key": "g1:white:3", "source": "your_games",
-              "fen": FEN, "accept_swing": 5.0, "side_to_move": "white"}
+              "fen": chess.STARTING_FEN, "accept_swing": 5.0, "side_to_move": "white"}
     prog = puzzle_session.set_current(dict(puzzle))
-    monkeypatch.setattr(rp.puzzle_rating, "load_state", lambda *a, **k: {"practiced": {}})
-    monkeypatch.setattr(rp.puzzle_rating, "save_state", lambda *a, **k: None)
+    monkeypatch.setattr(flow.puzzle_rating, "load_state", lambda *a, **k: {"practiced": {}})
+    monkeypatch.setattr(flow.puzzle_rating, "save_state", lambda *a, **k: None)
     # The Glicko update must NEVER run for a mistake puzzle.
-    monkeypatch.setattr(rp.puzzle_rating, "record_result",
+    monkeypatch.setattr(flow.puzzle_rating, "record_result",
                         lambda *a, **k: pytest.fail("mistake puzzle touched Glicko"))
 
     # A small drop (2 < 5) is accepted and completes the puzzle.
-    monkeypatch.setattr(rp.lines, "engine_line", _engine(2.0))
-    body = json.loads(rp._mistake_move(prog, "b1c3").body)
+    monkeypatch.setattr(flow.lines, "engine_line", _engine(2.0))
+    body = flow.play(prog, ["b1c3"])
     assert body["correct"] and body["is_complete"] and body["source"] == "your_games"
 
 
 def test_mistake_move_rejects_a_slip_with_refutation(monkeypatch):
-    from server.web import routes_puzzles as rp
+    from server.core import puzzle_flow as flow
     from server.core import puzzle_session
 
     puzzle = {"id": "g1:white:5", "key": "g1:white:5", "source": "your_games",
-              "fen": FEN, "accept_swing": 5.0, "side_to_move": "white"}
+              "fen": chess.STARTING_FEN, "accept_swing": 5.0, "side_to_move": "white"}
     prog = puzzle_session.set_current(dict(puzzle))
-    monkeypatch.setattr(rp.puzzle_rating, "load_state", lambda *a, **k: {"practiced": {}})
-    monkeypatch.setattr(rp.puzzle_rating, "save_state", lambda *a, **k: None)
-    monkeypatch.setattr(rp.lines, "engine_line",
+    monkeypatch.setattr(flow.puzzle_rating, "load_state", lambda *a, **k: {"practiced": {}})
+    monkeypatch.setattr(flow.puzzle_rating, "save_state", lambda *a, **k: None)
+    monkeypatch.setattr(flow.lines, "engine_line",
                         _engine(30.0, refutation_line_uci=["h1h7"], refutation_line_san=["Qxh7"]))
-    body = json.loads(rp._mistake_move(prog, "g2g4").body)
-    assert not body["correct"] and body["can_retry"]
+    body = flow.play(prog, ["g2g4"])
+    assert not body["correct"] and body["can_retry"] and body["outcome"] == "failed"
     assert body["refutation_uci"] == ["h1h7"]
 
 
@@ -273,3 +273,9 @@ def test_identity_configured_filters_to_my_handles(monkeypatch, tmp_path):
     ])
     cands = pm._candidate_mistakes(str(tmp_path))
     assert [c["game_id"] for c in cands] == ["g1"]
+
+
+def test_a_position_that_needs_an_underpromotion_is_skipped(monkeypatch):
+    recs = [_rec("g1", "white", [_m(3, "e2e4", 20.0, "a7a8n"), _m(5, "e2e4", 20.0, "b7b8q")])]
+    monkeypatch.setattr(pm.history, "load_records", lambda data_dir=None: recs)
+    assert [c["best_uci"] for c in pm._candidate_mistakes()] == ["b7b8q"]
