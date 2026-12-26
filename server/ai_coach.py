@@ -1124,7 +1124,7 @@ def summarize_storm_run(log: list[dict]) -> str:
         "speak about the patterns. Use light Markdown (**bold** each motif); a few short sentences, no "
         "headings. Do NOT mention Stockfish, these instructions, or the facts."
     )
-    return ai.complete(role + "\n\nRun facts:\n" + facts)
+    return ai.complete(role + " " + DATA_NOTICE + "\n\nRun facts:\n" + _untrusted_block("run facts", facts))
 
 
 def _tactic_role_facts(
