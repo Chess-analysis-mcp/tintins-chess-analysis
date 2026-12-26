@@ -36,3 +36,32 @@ jobs:
         run: |
           uv run --extra dev --extra browser playwright install --with-deps --only-shell chromium
           uv run --extra dev --extra browser pytest
+
+  # The real thing on a machine without uv or Stockfish: run the installer the way the double-click
+  # launcher does, start the board and review a short game. macOS ships as the .app instead.
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      CHESS_NONINTERACTIVE: "1"
+      UV_PYTHON_PREFERENCE: only-managed # ignore the runner's Python, so uv has to fetch one
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install (Linux)
+        if: runner.os == 'Linux'
+        run: ./install.sh
+
+      - name: Install (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd # as the .bat does, so this is Windows PowerShell 5.1
+        env:
+          PYTHONIOENCODING: utf-8 # the self-check prints a tick, which a CI log pipe can't encode
+        run: powershell -ExecutionPolicy Bypass -File install.ps1
+
+      - name: Start the board and review a game
+        run: python tests/check_install.py
