@@ -360,6 +360,16 @@ class Board:
         self.page.mouse.move(*self.point(uci[2:4]), steps=5)
         self.page.mouse.up()
 
+    def draw_arrow(self, uci):
+        """The user's own arrow (blue), drawn with Alt and the right mouse button."""
+        self.page.keyboard.down("Alt")
+        self.page.mouse.move(*self.point(uci[:2]))
+        self.page.mouse.down(button="right")
+        self.page.mouse.move(*self.point(uci[2:4]), steps=5)
+        self.page.mouse.up(button="right")
+        self.page.keyboard.up("Alt")
+        self.shows_arrow("blue")
+
     def point(self, square):
         board = self.page.locator("#board")
         board.scroll_into_view_if_needed()

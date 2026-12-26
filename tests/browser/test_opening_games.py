@@ -307,3 +307,27 @@ def test_the_page_works_without_its_settings(open_board, outside):
     panel.get_by_role("button", name="Load", exact=True).click()
     board.rows().click()
     board.review_ready(mistakes=2)
+
+
+def test_a_change_of_settings_never_mixes_in_another_game(board):
+    """The terminal, another tab or a phone may have reviewed another game since."""
+    board.open_saved("Rival", mistakes=2)
+    board.app.post("/api/analyze", {"pgn": MATED, "player": "black", "saved": True})
+    with board.page.expect_response("**/api/session"):
+        save(open_settings(board))
+    shows_rival(board, 0)
+    board.page.locator("#flip-review").click()
+    board.white_at_bottom(False)
+    expect(board.page.locator("#game-meta")).to_contain_text("tester vs Rival")
+
+
+def test_a_late_verdict_keeps_the_users_arrows(board):
+    board.open_saved("Rival", mistakes=2)
+    late = LateReply(board, "**/api/evaluate")
+    board.play("d2d4")
+    late.wait()
+    board.draw_arrow("g1f3")
+    late.arrive()
+    board.shows_arrow("blue")
+    board.page.keyboard.press("ArrowLeft")
+    board.shows_no_arrow("blue")

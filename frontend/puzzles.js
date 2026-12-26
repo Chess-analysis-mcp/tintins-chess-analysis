@@ -123,6 +123,7 @@ function goBack() {
   previous.status = "Reviewing your previous puzzle — press Explain or ask below, then Next to continue.";
   openPuzzle(previous);
   previous = null;
+  $("pz-prev").hidden = true;
 }
 
 // --- solving it --------------------------------------------------------------------------------------

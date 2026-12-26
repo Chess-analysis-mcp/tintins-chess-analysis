@@ -571,3 +571,35 @@ def test_a_reload_during_storm_does_not_turn_its_puzzle_into_a_rated_one(trainer
     trainer.shows(puzzle.at(2))  # the trainer's own puzzle, where it was left
     expect(status(trainer)).to_contain_text("Resumed")
     expect(page.locator("#pz-rating")).to_have_text("Puzzle · 1500")
+
+
+def test_the_previous_button_goes_once_it_is_used(trainer):
+    first = trainer.puzzle_mode()
+    first.solve(trainer)
+    next_puzzle(trainer, first)
+    trainer.page.locator("#pz-prev").click()
+    trainer.shows(first.at(len(first.line)))
+    late = LateReply(trainer, "**/api/puzzle/next*")
+    trainer.page.locator("#pz-mode-storm").click()
+    trainer.page.locator("#pz-mode-solve").click()
+    late.wait()
+    expect(trainer.button("Skip")).to_be_visible()
+    expect(trainer.page.locator("#pz-prev")).to_be_hidden()
+    late.arrive()
+    trainer.puzzle(other_than=first)
+
+
+def test_a_hint_and_the_explanation_keep_the_users_arrows(trainer):
+    puzzle = trainer.puzzle_mode()
+    trainer.draw_arrow("a1b3")
+    trainer.button("Hint", exact=True).click()
+    expect(status(trainer)).to_contain_text("Hint: move the piece")
+    trainer.shows_arrow("blue")
+    puzzle.solve(trainer)
+    late = LateReply(trainer, "**/api/puzzle/explain")
+    trainer.button("Explain why").click()
+    late.wait()
+    trainer.draw_arrow("a1b3")
+    late.arrive()
+    expect(trainer.page.locator("#pz-explain-out")).to_contain_text("Develop your pieces first.")
+    trainer.shows_arrow("blue")

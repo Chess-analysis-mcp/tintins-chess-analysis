@@ -55,12 +55,13 @@ export async function showServerGame(ply) {
   return true;
 }
 
-// Some settings change the names' badges and the estimated rating.
+// Some settings change the names' badges and the estimated rating. The server may be on another game by
+// now: the terminal, another tab or a phone can have reviewed one.
 export async function refreshReport() {
   const opening = openings;
   if (reviewStatus !== "ready") return;
   const session = await getJson("/api/session").catch(() => null);
-  if (session && !session.empty && opening === openings) updateReport(session);
+  if (opening === openings && session?.pgn === game.pgn && session.player === game.player) updateReport(session);
 }
 
 // `onOpen` runs as a game is opened, `onEnd` when its review is on the screen or has failed.

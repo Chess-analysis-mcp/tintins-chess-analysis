@@ -7,6 +7,7 @@ import { Chessground } from "./vendor/chessground.min.js";
 
 export const chess = new Chess(); // the position on the board
 let ground = null;
+let drawnFen;
 const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
 // `onMove(from, to)` hears of every move the user makes. The piece has moved on screen, not in `chess`.
@@ -39,8 +40,13 @@ function destinations() {
 // `lastMove` the [from, to] squares to highlight, `movable` whether the user may move.
 export function drawBoard({ orientation, lastMove, movable = true, animate = true } = {}) {
   const color = turnColor();
+  const fen = chess.fen();
+  const sameAsBefore = fen === drawnFen;
+  drawnFen = fen;
   ground.set({
-    fen: chess.fen(),
+    fen,
+    // Setting a position erases the arrows the user drew. Keep them until the position changes.
+    drawable: { shapes: sameAsBefore ? ground.state.drawable.shapes : [] },
     orientation: orientation || ground.state.orientation,
     turnColor: color,
     check: chess.inCheck(),
