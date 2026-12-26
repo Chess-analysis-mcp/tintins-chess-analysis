@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
+import sys
 
 import pytest
 from fastapi.testclient import TestClient
@@ -66,10 +68,49 @@ def test_claude_runs_without_the_api_key_or_a_second_board(cli, monkeypatch):
         assert "ANTHROPIC_API_KEY" not in env and env["CHESS_WEB_AUTOSTART"] == "0"
         assert cli.cmd[cli.cmd.index("--tools") + 1] == "" and "--strict-mcp-config" in cli.cmd
         assert "--bare" not in cli.cmd
+        assert cli.calls[-1]["input"] == "q" and "q" not in cli.cmd
         assert cli.calls[-1]["timeout"] == claude_cli.DEFAULT_TIMEOUT
 
 
-@pytest.mark.parametrize("sent", ["--tools=default", "-c", "a b", "s1\n--x"])
+# Stands in for the real CLI: records what arrived, and answers with the prompt it read.
+FAKE_CLAUDE = """
+import json, os, sys
+prompt = sys.stdin.buffer.read().decode("utf-8").replace("\\r\\n", "\\n")
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "seen.json"), "w") as f:
+    json.dump({"argv": sys.argv[1:], "cwd": os.getcwd(), "config": os.path.isfile(".mcp.json")}, f)
+sys.stdout.buffer.write(json.dumps({"result": prompt, "session_id": "s1"}, ensure_ascii=False).encode("utf-8"))
+"""
+
+
+def test_a_hostile_prompt_reaches_a_real_claude_process_as_plain_text(monkeypatch, tmp_path):
+    """A real child process. On Windows it is a `claude.cmd`, as npm installs it, run by cmd.exe."""
+    project, bin_dir = tmp_path / "my & chess", tmp_path / "bin dir"
+    project.mkdir()
+    bin_dir.mkdir()
+    (project / ".mcp.json").write_text("{}")
+    if sys.platform == "win32":
+        (bin_dir / "claude.py").write_text(FAKE_CLAUDE)
+        (bin_dir / "claude.cmd").write_text(f'@"{sys.executable}" "%~dp0claude.py" %*\n')
+    else:
+        (bin_dir / "claude").write_text(f"#!{sys.executable}\n{FAKE_CLAUDE}")
+        (bin_dir / "claude").chmod(0o755)
+    monkeypatch.setenv("PATH", str(bin_dir) + os.pathsep + os.environ["PATH"])
+    monkeypatch.setattr(config, "PROJECT_ROOT", str(project))
+    assert os.path.dirname(claude_cli.find_binary()) == str(bin_dir)  # never the real one
+
+    prompt = 'x" & echo pwned > pwned.txt & "\n%PATH% $(touch pwned.txt) ^| Ñakamura ♞ 中文 “?!”' + "x" * 40_000
+    assert ai.chat(prompt, session_id="s1", chess_tools=True) == {"answer": prompt, "session_id": "s1"}
+
+    seen = json.loads((bin_dir / "seen.json").read_text())
+    assert seen["argv"] == [
+        "-p", "--output-format", "json", "--tools", "", "--strict-mcp-config", "--mcp-config", ".mcp.json",
+        "--allowedTools", "mcp__chess__get_engine_line,mcp__chess__analyze_game", "--resume", "s1",
+    ]
+    assert os.path.samefile(seen["cwd"], project) and seen["config"]
+    assert not list(tmp_path.rglob("pwned*"))
+
+
+@pytest.mark.parametrize("sent", ["--tools=default", "-c", "a b", "s1\n--x", "s1&calc", "%PATH%", 's1"'])
 def test_a_session_id_cannot_become_an_option(cli, sent):
     """The browser sends the id back, so it must not be able to undo the lockdown."""
     ai.chat("q", session_id=sent)

@@ -4,6 +4,10 @@ The default AI: `claude -p` answers on the user's Claude subscription, not the p
 engine fact is already in the prompt; for chat we also pass the chess MCP config and pre-approve its
 tools, so Claude can look up deeper lines with `get_engine_line`. That starts a separate chess MCP
 server with an empty session, which is fine because `get_engine_line` is stateless.
+
+On Windows an npm install is a `claude.cmd` wrapper, and `cmd.exe` re-parses its arguments. The
+prompt holds text from strangers (player names, events), so it goes on stdin, and every argument is
+a fixed word or a checked session id.
 """
 from __future__ import annotations
 
@@ -20,7 +24,8 @@ NOTE = "no extra cost"
 
 DEFAULT_TIMEOUT = 120
 
-_MCP_CONFIG = os.path.join(config.PROJECT_ROOT, ".mcp.json")
+# Relative to the project folder we run in, whose own path could hold characters cmd.exe acts on.
+_MCP_CONFIG = ".mcp.json"
 _ALLOWED_TOOLS = "mcp__chess__get_engine_line,mcp__chess__analyze_game"
 
 # Leaves a call with no tools of its own, so a prompt injection has nothing to act with. `--tools ""`
@@ -30,7 +35,8 @@ _ALLOWED_TOOLS = "mcp__chess__get_engine_line,mcp__chess__analyze_game"
 # passed with `--mcp-config`, which only chat does, for the chess tools.
 _LOCKDOWN = ("--tools", "", "--strict-mcp-config")
 
-# The board sends session ids back to us, so make sure one can't be read as another option.
+# The board sends session ids back to us, so make sure one can't be read as another option
+# or as cmd.exe syntax.
 _SESSION_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 
 # Heuristic markers that Claude's Agent SDK credit / usage allowance is exhausted.
@@ -139,9 +145,10 @@ def _run(prompt: str, *extra: str, timeout: int) -> dict:
         )
     try:
         proc = subprocess.run(
-            [claude, "-p", prompt, "--output-format", "json", *_LOCKDOWN, *extra],
-            capture_output=True, text=True, timeout=timeout, cwd=config.PROJECT_ROOT,
-            env=_child_env(),
+            [claude, "-p", "--output-format", "json", *_LOCKDOWN, *extra],
+            input=prompt, capture_output=True, encoding="utf-8", errors="replace",
+            timeout=timeout, cwd=config.PROJECT_ROOT, env=_child_env(),
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),  # exists only on Windows
         )
     except subprocess.TimeoutExpired:
         raise ClaudeError("Claude took too long to respond (timed out). Try asking again.")

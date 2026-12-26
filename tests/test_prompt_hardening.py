@@ -58,9 +58,12 @@ def test_game_facts_sanitise_player_names(monkeypatch):
     assert "z" * 50 not in facts
 
 
-def _fake_run(captured):
+def _fake_run(captured, prompts=None):
+    prompts = [] if prompts is None else prompts
+
     def run(cmd, **kw):
         captured.append(cmd)
+        prompts.append(kw["input"])
         out = json.dumps({"result": "ok", "session_id": "s1"})
         return subprocess.CompletedProcess(cmd, 0, out, "")
     return run
@@ -126,10 +129,10 @@ def test_long_opening_names_are_not_cut_off(monkeypatch):
 
 
 def test_coach_summary_call_denies_builtin_tools(monkeypatch, no_byo):
-    captured = []
-    monkeypatch.setattr(claude_cli.subprocess, "run", _fake_run(captured))
+    captured, prompts = [], []
+    monkeypatch.setattr(claude_cli.subprocess, "run", _fake_run(captured, prompts))
     monkeypatch.setattr(cb, "_profile_facts", lambda: None)
     monkeypatch.setattr(cb, "_game_facts", lambda s: "facts")
     cb.coach_summary_ai(object())
     _denied(captured[0])
-    assert "<untrusted_data" in captured[0][2]
+    assert "<untrusted_data" in prompts[0]
