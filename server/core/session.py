@@ -84,6 +84,12 @@ class ReviewSession(BaseModel):
     _signature: Optional[list] = PrivateAttr(default=None)
 
     @property
+    def move_ucis(self) -> list[str]:
+        """Every move of the game, both sides (only the reviewed side if there is no timeline)."""
+        return [n["move_uci"] for n in self.timeline if n.get("move_uci")] or [
+            m.move_uci for m in self.all_moves]
+
+    @property
     def is_trial(self) -> bool:
         """Made at a one-off skill level instead of the user's own: shown, never saved."""
         return (self.elo_source or "").startswith(("explicit", "sensitivity:"))
@@ -123,7 +129,7 @@ def resolve_opening(sess: ReviewSession) -> str:
 def user_side(sess: ReviewSession) -> Optional[str]:
     """Which colour the user played, from their saved handles. None if they aren't in this game."""
     try:
-        is_me = identity.me_matcher()[0]
+        is_me = identity.handle_matcher()
         platform = identity.platform_of(sess.headers)
         sides = [s for s in ("white", "black") if is_me(sess.headers.get(s.capitalize(), ""), platform)]
     except Exception:  # identity lookup must never break a review

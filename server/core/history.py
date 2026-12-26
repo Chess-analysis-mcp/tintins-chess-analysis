@@ -7,17 +7,15 @@ lichess/chess.com accounts fold into a single coaching profile via `<DATA_DIR>/i
 
 The JSONL is append-only; readers dedupe by keeping the latest record per
 `(game_id, reviewed_side)` (`load_records`). From those records we aggregate a small,
-prompt-ready `profile` (`build_profile`) cached at `<DATA_DIR>/profiles/<player_id>.json`.
+prompt-ready `profile` (`build_profile`).
 
 Everything here is engine-free and deterministic. Who the user is lives in `identity`, the themes
 behind a mistake in `motifs`.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import os
-import re
 import threading
 from collections import Counter
 from datetime import datetime, timedelta, timezone
@@ -26,32 +24,16 @@ from typing import Optional
 from server import config
 from server.core import game_info, identity, multipgn, openings
 from server.core import session as session_mod
-from server.core.evaluation import SCORING_VERSION, classify_speed
-from server.core.motifs import LABELS, game_phase, tag_motifs, time_control_base, time_motifs
+from server.core.evaluation import SCORING_VERSION, classify_speed, time_control_base
+from server.core.motifs import game_phase, label, tag_motifs, time_motifs
 from server.core.session import ReviewSession
 
 SCHEMA_VERSION = 1
 _write_lock = threading.RLock()
 
 
-# --------------------------------------------------------------------------------------
-# Paths
-# --------------------------------------------------------------------------------------
-def _data_dir(data_dir: Optional[str]) -> str:
-    return data_dir if data_dir is not None else config.DATA_DIR
-
-
 def _history_path(data_dir: Optional[str] = None) -> str:
-    return os.path.join(_data_dir(data_dir), "history", "games.jsonl")
-
-
-def _profile_path(player_id: str, data_dir: Optional[str] = None) -> str:
-    return os.path.join(_data_dir(data_dir), "profiles", f"{_safe(player_id)}.json")
-
-
-def _safe(name: str) -> str:
-    """Filesystem-safe slug for a player_id."""
-    return re.sub(r"[^A-Za-z0-9._-]+", "_", name or "unknown").strip("_") or "unknown"
+    return os.path.join(data_dir if data_dir is not None else config.DATA_DIR, "history", "games.jsonl")
 
 
 def _now_iso() -> str:
@@ -70,7 +52,7 @@ def _view_summary(agg: dict) -> str:
     motifs = agg.get("top_motifs", [])
     if motifs:
         named = ", ".join(
-            f"{LABELS.get(m['motif'], m['motif'])} (×{m['count']})" for m in motifs[:4]
+            f"{label(m['motif'])} (×{m['count']})" for m in motifs[:4]
         )
         bits.append(f"recurring: {named}")
     if agg.get("weakest_phase"):
@@ -147,25 +129,13 @@ def _played_key(record: dict) -> tuple[str, str]:
     return played or record.get("date") or "", record.get("analyzed_at") or ""
 
 
-def _full_move_ucis(sess: ReviewSession) -> list[str]:
-    ucis = [n["move_uci"] for n in sess.timeline if n.get("move_uci")]
-    if ucis:
-        return ucis
-    return [m.move_uci for m in sess.all_moves]  # fallback (reviewed side only)
-
-
-def _game_id(sess: ReviewSession) -> str:
-    blob = "".join(_full_move_ucis(sess))
-    return hashlib.sha1(blob.encode("utf-8")).hexdigest()[:16]
-
-
 def build_game_record(sess: ReviewSession, data_dir: Optional[str] = None) -> dict:
     """Turn a ReviewSession into one JSONL-ready coaching record."""
     headers = sess.headers
     side = sess.player
     player_id, platform, player_name = identity.resolve_identity(headers, side, data_dir)
 
-    base = time_control_base(headers.get("TimeControl", ""))
+    base = time_control_base(headers.get("TimeControl"))
     counts: Counter = Counter()
     phase_loss = {"opening": 0.0, "middlegame": 0.0, "endgame": 0.0}
     mistakes = []
@@ -174,7 +144,7 @@ def build_game_record(sess: ReviewSession, data_dir: Optional[str] = None) -> di
         phase = game_phase(m.fen_before, m.move_number)
         counts[m.classification] += 1
         phase_loss[phase] = phase_loss.get(phase, 0.0) + m.win_swing
-        motifs = tag_motifs(m.fen_before, m.move_uci, best_uci, m.win_swing, m.eval_before)
+        motifs = tag_motifs(m.fen_before, m.move_uci, best_uci, m.eval_before)
         motifs += time_motifs(m.clock_after, m.opp_clock, base)
         mistakes.append(
             {
@@ -213,7 +183,7 @@ def build_game_record(sess: ReviewSession, data_dir: Optional[str] = None) -> di
 
     return {
         "schema_version": SCHEMA_VERSION,
-        "game_id": _game_id(sess),
+        "game_id": game_info.game_id(sess.move_ucis),
         "reviewed_side": side,
         "analyzed_at": _now_iso(),
         "player_id": player_id,
@@ -303,7 +273,7 @@ def has_record(sess: ReviewSession, data_dir: Optional[str] = None) -> bool:
     its history line, and an upgraded one needs its new score recorded.)"""
     game = game_info.key(sess.pgn)
     return any(r.get("reviewed_side") == sess.player and _current_score(r) and (
-        game_info.key(r["pgn"]) == game if r.get("pgn") else r.get("game_id") == _game_id(sess)
+        game_info.key(r["pgn"]) == game if r.get("pgn") else r.get("game_id") == game_info.game_id(sess.move_ucis)
     ) for r in load_records(data_dir=data_dir))
 
 
@@ -324,7 +294,7 @@ def my_records(data_dir: Optional[str] = None) -> list[dict]:
     records = load_records(data_dir=data_dir)
     if not identity.identity_configured(data_dir):
         return records
-    record_is_me = identity.me_matcher(data_dir)[1]
+    record_is_me = identity.record_matcher(data_dir)
     return [r for r in records if record_is_me(r)]
 
 
@@ -343,7 +313,7 @@ def history_rows(player_id: Optional[str] = None, data_dir: Optional[str] = None
     # "Is this me?" is computed at READ time against the CURRENT identity config, not from the
     # record's frozen player_id — so a game keyed by a raw handle (e.g. a chess.com game recorded
     # before that handle was folded into "me") still tints once the handle is added in Settings.
-    record_is_me = identity.me_matcher(data_dir)[1]
+    record_is_me = identity.record_matcher(data_dir)
     rows = []
     for r in records:
         pgn = r.get("pgn")
@@ -402,12 +372,12 @@ def insights(days: Optional[int] = None, data_dir: Optional[str] = None) -> dict
 
     agg = _aggregate(records)
     for m in agg.get("top_motifs", []):
-        m["label"] = LABELS.get(m["motif"], m["motif"])
+        m["label"] = label(m["motif"])
     return {"player_id": me, "days": days or 0, **agg}
 
 
 # --------------------------------------------------------------------------------------
-# Derived profile (rebuildable cache)
+# Coaching profile
 # --------------------------------------------------------------------------------------
 def _accuracy(record: dict, current_only: bool) -> Optional[float]:
     return record.get("accuracy") if not current_only or _current_score(record) else None
@@ -504,7 +474,7 @@ def build_profile(player_id: str, data_dir: Optional[str] = None) -> dict:
     """
     # The user's own profile spans every id their games were stored under (raw handles, "me" from
     # uploads, other capitalisations); anyone else's is just their exact id.
-    mine = identity.is_my_player_id(player_id, data_dir)
+    mine = identity.record_matcher(data_dir)({"player_id": player_id})
     records = sorted(
         my_records(data_dir) if mine else load_records(player_id=player_id, data_dir=data_dir),
         key=_played_key,
@@ -542,24 +512,14 @@ def build_profile(player_id: str, data_dir: Optional[str] = None) -> dict:
     return profile
 
 
-def write_profile(player_id: str, data_dir: Optional[str] = None) -> dict:
-    profile = build_profile(player_id, data_dir)
-    path = _profile_path(player_id, data_dir)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump(profile, fh, ensure_ascii=False, indent=2)
-    return profile
-
-
 # --------------------------------------------------------------------------------------
 # Public entry points (used by the MCP tools)
 # --------------------------------------------------------------------------------------
 def record_game(sess: ReviewSession, data_dir: Optional[str] = None) -> dict:
-    """Append the game to history and refresh the player's profile cache. Returns the record."""
+    """Append the game to history. Returns the record."""
     with _write_lock:
         record = build_game_record(sess, data_dir)
         append_record(record, data_dir)
-        write_profile(record["player_id"], data_dir)
         return record
 
 

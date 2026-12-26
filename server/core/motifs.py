@@ -21,7 +21,7 @@ _PIECE_VALUE = {
 }
 
 # Human-readable labels for the coaching profile / chat injection.
-LABELS = {
+_LABELS = {
     "hung_piece": "hanging pieces (leaving a piece en prise)",
     "pawn_grab": "greedy pawn-grabbing",
     "missed_capture": "missing free material",
@@ -34,19 +34,8 @@ LABELS = {
 }
 
 
-def time_control_base(time_control: str) -> Optional[float]:
-    """Base seconds from a PGN TimeControl ("600+0", "300+5", "600"); None if unknown/correspondence."""
-    tc = (time_control or "").strip()
-    if not tc or tc in ("-", "?"):
-        return None
-    head = tc.split("+", 1)[0]
-    if "/" in head:  # correspondence ("1/259200" = days), not a sudden-death clock
-        return None
-    try:
-        base = float(head)
-    except ValueError:
-        return None
-    return base if base > 0 else None
+def label(motif: str) -> str:
+    return _LABELS.get(motif, motif)
 
 
 def time_motifs(
@@ -185,7 +174,6 @@ def tag_motifs(
     fen_before: str,
     move_uci: str,
     best_uci: Optional[str],
-    win_swing: float,
     eval_before: float,
 ) -> list[str]:
     """Best-effort motif tags for one flagged move, from data we already have (no engine).

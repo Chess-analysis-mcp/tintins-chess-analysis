@@ -7,7 +7,7 @@ from typing import Optional
 from server import config
 from server.core import history
 from server.core.evaluation import aggregate_accuracy
-from server.core.motifs import LABELS, tag_motifs
+from server.core.motifs import label, tag_motifs
 from server.core.session import ReviewSession, resolve_opening, user_side
 
 
@@ -40,7 +40,7 @@ def _dominant_motif(mistakes: list) -> Optional[str]:
     counts: Counter = Counter()
     for m in mistakes:
         best_uci = m.best_line_uci[0] if m.best_line_uci else None
-        for motif in tag_motifs(m.fen_before, m.move_uci, best_uci, m.win_swing, m.eval_before):
+        for motif in tag_motifs(m.fen_before, m.move_uci, best_uci, m.eval_before):
             counts[motif] += 1
     return counts.most_common(1)[0][0] if counts else None
 
@@ -75,9 +75,8 @@ def coach_summary(sess: ReviewSession, data_dir: Optional[str] = None) -> Option
 
     motif = _dominant_motif(mistakes)
     if motif:
-        label = LABELS.get(motif, motif)
         tie = " — also a recurring theme across your recent games" if history.is_recurring(motif, data_dir) else ""
-        parts.append(f"The thread to watch: {label}{tie}.")
+        parts.append(f"The thread to watch: {label(motif)}{tie}.")
 
     return " ".join(parts)
 

@@ -31,7 +31,7 @@ from server.core.evaluation import (
     time_control_clock,
     win_percent_from_score,
 )
-from server.core.identity import resolve_player
+from server.core.identity import platform_of, resolve_player
 from server.core.motifs import game_phase
 from server.core.move_coach import annotate
 from server.core.session import MoveReview, ReviewSession
@@ -138,15 +138,6 @@ _ELO_OFFSETS = {"lichess": -200, "chesscom": 0}
 _SENSITIVITY_ELO = {"casual": 1000.0, "default": 1500.0, "strong": 2000.0, "master": 2400.0}
 
 
-def _detect_platform(headers: dict[str, str]) -> str | None:
-    blob = " ".join(headers.get(k, "") for k in ("Site", "Link", "Event")).lower()
-    if "lichess" in blob:
-        return "lichess"
-    if "chess.com" in blob or "chesscom" in blob:
-        return "chesscom"
-    return None
-
-
 def _resolve_review_elo(
     headers: dict[str, str], me: str, elo: int | None, sensitivity: str | None
 ) -> tuple[float | None, str | None]:
@@ -164,8 +155,9 @@ def _resolve_review_elo(
         return float(config.PLAYER_ELO), "settings"
     raw = headers.get("WhiteElo" if me == "white" else "BlackElo", "").strip()
     if raw.isdigit():
-        platform = _detect_platform(headers)
-        return float(int(raw) + _ELO_OFFSETS.get(platform, 0)), (platform or "pgn")
+        platform = platform_of(headers)
+        source = platform if platform in _ELO_OFFSETS else "pgn"
+        return float(int(raw) + _ELO_OFFSETS.get(platform, 0)), source
     return None, None
 
 

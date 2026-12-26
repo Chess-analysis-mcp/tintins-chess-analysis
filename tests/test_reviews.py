@@ -304,6 +304,7 @@ def test_uploading_the_same_games_again_changes_nothing(board, stockfish, tmp_pa
     records = tmp_path / "history" / "games.jsonl"
     before, runs = records.read_bytes(), stockfish.runs
     assert before.count(b"\n") == runs == 3
+    assert not (tmp_path / "profiles").exists()  # built from the records whenever it is needed
     assert upload(board, A, B, C)["status"] == "ready"
     all_done(board)
     for file in (tmp_path / "analysis-cache").glob("*.json"):  # as when it was dropped to save space

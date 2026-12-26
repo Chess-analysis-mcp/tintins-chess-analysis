@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from server import config
-from server.core import analysis_cache, game_analysis, history, multipgn, puzzle_rating
+from server.core import analysis_cache, game_analysis, game_info, history, multipgn, puzzle_rating
 from server.core import settings as settings_mod
 from server.core.session import ReviewSession
 from server.web import jobs
@@ -154,7 +154,7 @@ def test_cache_hit_missing_from_history_is_recorded(data_dir, monkeypatch):
 def test_cache_hit_already_in_history_is_not_rerecorded(data_dir, monkeypatch):
     monkeypatch.setattr(config, "HISTORY_ENABLED", True)
     sess = _sess()
-    history.append_record({"game_id": history._game_id(sess), "reviewed_side": "white",
+    history.append_record({"game_id": game_info.game_id(sess.move_ucis), "reviewed_side": "white",
                            "scoring_version": history.SCORING_VERSION})
     monkeypatch.setattr(analysis_cache, "load", lambda *a, **k: sess)
     recorded = []

@@ -74,7 +74,7 @@ def test_history_played_order_ignores_import_order(monkeypatch):
     records = [row("08:00:00", "2026-05-01"), row("17:20:00", "2026-04-02", True),
                row("11:00:00", "2026-04-04"), {"date": "2026-02-28", "white": "older"}]
     monkeypatch.setattr(history, "load_records", lambda **kw: records)
-    monkeypatch.setattr(identity, "me_matcher", lambda _: (None, lambda r: True))
+    monkeypatch.setattr(identity, "record_matcher", lambda _: lambda r: True)
     assert [r["white"] for r in history.history_rows()] == ["17:20:00", "11:00:00", "08:00:00", "older"]
 
 

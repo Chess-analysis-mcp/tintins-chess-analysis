@@ -28,6 +28,7 @@ import chess.pgn
 
 from server import config
 from server.core.game_analysis import rescore
+from server.core.game_info import game_id
 from server.core.identity import resolve_player
 from server.core.move_coach import annotate
 from server.core.session import ReviewSession
@@ -59,20 +60,8 @@ def _safe(part: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "_", part or "").strip("_") or "x"
 
 
-def _path(game_id: str, side: str) -> str:
-    return os.path.join(_cache_dir(), f"{_safe(game_id)}_{_safe(side)}.json")
-
-
-def _game_id(ucis: list[str]) -> str:
-    """sha1 of the concatenated UCI move list — identical to ``history._game_id``."""
-    return hashlib.sha1("".join(ucis).encode("utf-8")).hexdigest()[:16]
-
-
-def _sess_ucis(sess: ReviewSession) -> list[str]:
-    """Every move (both sides) of the session, mirroring ``history._full_move_ucis`` so the
-    game_id computed here matches the one history records under."""
-    ucis = [n["move_uci"] for n in sess.timeline if n.get("move_uci")]
-    return ucis or [m.move_uci for m in sess.all_moves]
+def _path(name: str, side: str) -> str:
+    return os.path.join(_cache_dir(), f"{_safe(name)}_{_safe(side)}.json")
 
 
 # --------------------------------------------------------------------------------------
@@ -80,7 +69,7 @@ def _sess_ucis(sess: ReviewSession) -> list[str]:
 # --------------------------------------------------------------------------------------
 def _session_path(ucis, side, pgn):
     """Keep old move-only paths readable without overwriting a different game."""
-    move_id = _game_id(ucis)
+    move_id = game_id(ucis)
     legacy = _path(move_id, side)
     variant = _path(move_id + "_" + hashlib.sha256(pgn.strip().encode()).hexdigest()[:20], side)
     if os.path.exists(variant):
@@ -101,7 +90,7 @@ def store(sess: ReviewSession) -> None:
     if not config.ANALYSIS_CACHE_ENABLED or sess.is_trial:
         return
     try:
-        ucis = _sess_ucis(sess)
+        ucis = sess.move_ucis
         if not ucis:  # nothing to key on (empty/illegal game)
             return
         path = _session_path(ucis, sess.player, sess.pgn)

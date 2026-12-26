@@ -27,6 +27,7 @@ def _norm_platform(raw: str) -> str:
 
 
 def platform_of(headers: dict) -> str:
+    """"lichess" or "chesscom", else whatever the PGN says about where it was played."""
     blob = " ".join(headers.get(k, "") for k in ("Site", "Link", "Event"))
     return _norm_platform(blob)
 
@@ -95,24 +96,24 @@ def display_name(player_id: str, data_dir: Optional[str] = None) -> str:
 _LEGACY_SELF_ID = "me"
 
 
-def me_matcher(data_dir: Optional[str] = None):
-    """Build `(handle_is_me(handle, platform), record_is_me(record))` for the CURRENT identity.
+def _my_aliases(data_dir: Optional[str]) -> list[dict]:
+    """The user's own entries in identities.json."""
+    ids = load_identities(data_dir)
+    return [alias for key in {my_player_id(data_dir), _LEGACY_SELF_ID}
+            for alias in (ids.get(key) or {}).get("aliases") or []]
+
+
+def handle_matcher(data_dir: Optional[str] = None):
+    """Build `handle_is_me(handle, platform)` for the CURRENT identity.
 
     Loads identities.json once, so filtering a whole history doesn't re-read it per record. All
     comparisons are case-insensitive: older records stored the configured handle with its original
     capitalisation while `my_player_id()` is lowercase.
     """
-    me = my_player_id(data_dir)
-    ids = load_identities(data_dir)
     user_lc = (config.USERNAME or "").strip().lower()
     cfg_aliases = list(config.USERNAME_ALIASES)
-    id_aliases = []
-    for key in {me, _LEGACY_SELF_ID}:
-        for alias in (ids.get(key) or {}).get("aliases", []):
-            name = str(alias.get("name", "")).strip().lower()
-            if name:
-                id_aliases.append((name, alias.get("platform")))
-    my_ids = {me.lower(), _LEGACY_SELF_ID}
+    id_aliases = [(str(alias.get("name", "")).strip().lower(), alias.get("platform"))
+                  for alias in _my_aliases(data_dir)]
 
     def handle_is_me(handle: str, platform: Optional[str]) -> bool:
         handle_lc = (handle or "").strip().lower()
@@ -131,6 +132,14 @@ def me_matcher(data_dir: Optional[str] = None):
                 return True
         return False
 
+    return handle_is_me
+
+
+def record_matcher(data_dir: Optional[str] = None):
+    """Build `record_is_me(record)`: is this saved game the CURRENT user's?"""
+    my_ids = {my_player_id(data_dir).lower(), _LEGACY_SELF_ID}
+    handle_is_me = handle_matcher(data_dir)
+
     def record_is_me(record: dict) -> bool:
         if str(record.get("player_id") or "").strip().lower() in my_ids:
             return True
@@ -138,12 +147,7 @@ def me_matcher(data_dir: Optional[str] = None):
             record.get("player_name") or record.get("player_id") or "", record.get("platform")
         )
 
-    return handle_is_me, record_is_me
-
-
-def _resolves_to_me(handle: str, platform: Optional[str], data_dir: Optional[str]) -> bool:
-    """True if `handle` already resolves to the canonical "me" (env or identities.json)."""
-    return me_matcher(data_dir)[0](handle, platform)
+    return record_is_me
 
 
 def ensure_self_alias(
@@ -158,7 +162,7 @@ def ensure_self_alias(
     """
     canonical = my_player_id(data_dir)
     handle = (handle or "").strip()
-    if not handle or _resolves_to_me(handle, platform, data_dir):
+    if not handle or handle_matcher(data_dir)(handle, platform):
         return canonical
 
     ids = load_identities(data_dir)
@@ -198,24 +202,13 @@ def identity_configured(data_dir: Optional[str] = None) -> bool:
     Without one, `my_player_id()` falls back to "me" and no stored record can be recognised as the
     user's, so callers that filter to "my games" should use the whole (single-user) history instead.
     """
-    if config.USERNAME or config.USERNAME_ALIASES:
-        return True
-    ids = load_identities(data_dir)
-    return any((ids.get(k) or {}).get("aliases") for k in {my_player_id(data_dir), _LEGACY_SELF_ID})
-
-
-def is_my_player_id(player_id: str, data_dir: Optional[str] = None) -> bool:
-    """True if `player_id` denotes the configured user (so their profile spans all their ids)."""
-    return me_matcher(data_dir)[1]({"player_id": player_id})
+    return bool(config.USERNAME or config.USERNAME_ALIASES or _my_aliases(data_dir))
 
 
 def my_handles(data_dir: Optional[str] = None) -> set[str]:
     """Every handle known to be the user's (lowercase): Settings/env plus identities.json aliases."""
     handles = {(config.USERNAME or "").strip().lower()} | {a for _, a in config.USERNAME_ALIASES}
-    ids = load_identities(data_dir)
-    for key in {my_player_id(data_dir), _LEGACY_SELF_ID}:
-        for alias in (ids.get(key) or {}).get("aliases", []):
-            handles.add(str(alias.get("name", "")).strip().lower())
+    handles |= {str(alias.get("name", "")).strip().lower() for alias in _my_aliases(data_dir)}
     handles.discard("")
     return handles
 

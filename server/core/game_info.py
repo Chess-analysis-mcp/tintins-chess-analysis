@@ -53,6 +53,12 @@ def game_url_from_headers(headers: dict) -> Optional[str]:
     return None
 
 
+def game_id(ucis: list[str]) -> str:
+    """The id of a move list. History, the analysis cache and own-game puzzles all save it, so it
+    can't change. Two games with the same moves share it; `key` tells those apart."""
+    return hashlib.sha1("".join(ucis).encode("utf-8")).hexdigest()[:16]
+
+
 def link_key(value: str | None) -> str:
     """Map numeric or UUID Chess.com links and Lichess player links to game IDs."""
     try:
