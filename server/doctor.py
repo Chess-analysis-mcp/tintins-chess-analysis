@@ -30,9 +30,8 @@ def _check_python() -> bool:
 
 
 def _check_stockfish() -> bool:
-    path = config.STOCKFISH_PATH
-    resolved = shutil.which(path) or (path if "/" in path else None)
-    if resolved is None:
+    resolved = config.find_stockfish()
+    if not resolved:
         print(f"{BAD} Stockfish: not found")
         print(f"    {config.stockfish_install_hint()}")
         return False
@@ -108,8 +107,7 @@ def status() -> dict:
     core review works without it (only the AI chat + AI coach summary need it).
     """
     v = sys.version_info
-    sf_path = config.STOCKFISH_PATH
-    sf_resolved = shutil.which(sf_path) or (sf_path if "/" in sf_path else None)
+    sf_resolved = config.find_stockfish()
     claude_path = shutil.which("claude")
     # An own-AI backend (local model, ChatGPT via Codex, or Anthropic API key) serves the chat/coach,
     # so the `claude` CLI isn't needed at all — report the check satisfied so the UI doesn't nag.
@@ -123,7 +121,7 @@ def status() -> dict:
         },
         "stockfish": {
             "ok": bool(sf_resolved),
-            "path": sf_resolved or "",
+            "path": sf_resolved,
             "hint": "" if sf_resolved else config.stockfish_install_hint(),
             # macOS/Apple-Silicon only: flags an Intel build running under Rosetta 2 so the UI can
             # offer a one-click swap to the native arm64 engine. Best-effort; {suboptimal:False} off-mac.

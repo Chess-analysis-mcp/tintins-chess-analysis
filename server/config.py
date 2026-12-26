@@ -126,6 +126,13 @@ def _resolve_stockfish() -> str:
     return "stockfish"
 
 
+def find_stockfish(path: str | None = None) -> str:
+    """The Stockfish at `path` (default: the configured one) if it can be run, else ""."""
+    path = clean_path(path) or STOCKFISH_PATH
+    # which() misses a full Windows path whose extension isn't in PATHEXT, so look at the file too.
+    return shutil.which(path) or (path if os.path.isfile(path) and os.access(path, os.X_OK) else "")
+
+
 def stockfish_install_hint(path: str | None = None) -> str:
     """One-line, copy-pasteable guidance shown when Stockfish can't be launched."""
     tried = path or STOCKFISH_PATH
@@ -199,8 +206,7 @@ def stockfish_arch_report(path: str | None = None) -> dict:
     the wrong build). This flags that case so the UI can offer a one-click swap to the native arm64
     build. Best-effort and macOS-only; everywhere else ``suboptimal`` is False.
     """
-    resolved = clean_path(path) or STOCKFISH_PATH
-    resolved = shutil.which(resolved) or (resolved if os.path.isfile(resolved) else "")
+    resolved = find_stockfish(path)
     if not resolved or not is_apple_silicon():
         return {"suboptimal": False, "hardware": "", "binary": "", "path": resolved, "can_fix": False}
     binary = macho_arch(resolved)
@@ -227,8 +233,6 @@ DEFAULT_DEPTH: int = int(os.environ.get("CHESS_DEFAULT_DEPTH", "18"))
 # full-game review finishes in reasonable time; positions can be re-deepened on
 # demand via get_engine_line.
 SWEEP_DEPTH: int = int(os.environ.get("CHESS_SWEEP_DEPTH", "16"))
-
-DEFAULT_MULTIPV: int = int(os.environ.get("CHESS_DEFAULT_MULTIPV", "1"))
 
 # Engine process pool size. 1-2 is plenty for a single-user local tool. Default 2 so the
 # web /evaluate route and a concurrent MCP call don't serialise behind one engine.

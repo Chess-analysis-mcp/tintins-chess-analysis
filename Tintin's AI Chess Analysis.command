@@ -141,7 +141,7 @@ if [ -z "$RELAUNCHED" ] && [ -f ".update-requested" ]; then
     # Put back what this run set aside, never an older stash. If it conflicts with the update, git
     # keeps the stash; drop the half-merged files so the app still starts.
     if [ "$(git rev-parse -q --verify refs/stash || true)" != "$OLD_STASH" ] && ! git stash pop -q >/dev/null 2>&1; then
-      git reset --hard -q
+      git reset --hard -q || true
       echo "  Your own changes to the app's files conflict with this update. They are saved: run 'git stash list'."
     fi
     uv sync >/dev/null 2>&1 || true

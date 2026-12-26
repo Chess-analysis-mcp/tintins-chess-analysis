@@ -7,7 +7,6 @@ middleware already calls `lifecycle.touch()`, so handlers don't.
 """
 from __future__ import annotations
 
-import os
 import random
 import shutil
 
@@ -26,18 +25,6 @@ from server.core import puzzle_storm
 from server.core import puzzles as puzzles_mod
 
 router = APIRouter()
-
-
-def _has_engine() -> bool:
-    path = config.STOCKFISH_PATH
-    if shutil.which(path):
-        return True
-    # A full/relative path that exists but which() didn't resolve (e.g. an extension PATHEXT missed,
-    # or no exec bit) still counts — the engine pool launches it by path anyway. Detect a path-like
-    # string with the OS separators, not a literal "/" (Windows uses "\\", which the old check missed
-    # so a managed C:\...\stockfish.exe read as "no engine" and disabled From-your-games/interleave).
-    looks_like_path = os.sep in path or bool(os.altsep and os.altsep in path)
-    return bool(looks_like_path and os.path.exists(path))
 
 
 def _has_llm() -> bool:
@@ -67,14 +54,14 @@ def puzzle_config() -> dict:
         "storm_best_combo": state.get("storm_best_combo", 0),
         "storm_duration": config.PUZZLE_STORM_DURATION,
         "themes_available": puzzles_mod.available_themes(),
-        "has_engine": _has_engine(),
+        "has_engine": bool(config.find_stockfish()),
         "has_llm": _has_llm(),
     }
 
 
 def _mistake_puzzle_response(state: dict) -> JSONResponse:
     """Serve a 'from your games' mistake puzzle (P3.5). Gated on the engine (it validates moves)."""
-    if not _has_engine():
+    if not config.find_stockfish():
         return JSONResponse(
             {"error": "Mistake puzzles need the chess engine (Stockfish) to check your moves."},
             status_code=409,
@@ -150,7 +137,7 @@ def puzzle_next(
     if (
         config.PUZZLE_MISTAKE_INTERLEAVE
         and difficulty is None
-        and _has_engine()
+        and config.find_stockfish()
         and random.random() < config.PUZZLE_MISTAKE_INTERLEAVE_PROB
         and puzzle_mistakes.next_mistake_puzzle(state) is not None
     ):
@@ -165,7 +152,6 @@ def puzzle_next(
         exclude=set(state.get("seen_ids", [])),
         seed=state.get("user_seed"),
         difficulty=difficulty,
-        rd=state.get("rd"),
     )
     if not puzzle:
         return JSONResponse({"error": "No puzzles available."}, status_code=404)

@@ -33,7 +33,6 @@ from server.core import puzzles as puzzles_mod
 from server.core import session as session_mod
 from server.core import settings
 from server.web import runner as web_runner
-from server.web.routes_puzzles import _has_engine
 
 mcp = FastMCP("chess")
 
@@ -242,7 +241,7 @@ def next_puzzle(
     state = puzzle_rating.load_state()
 
     if source == "your_games":
-        if not _has_engine():
+        if not config.find_stockfish():
             return {"error": "Mistake puzzles need Stockfish to check your moves."}
         puzzle = puzzle_mistakes.next_mistake_puzzle(state)
         if not puzzle:
@@ -281,7 +280,6 @@ def next_puzzle(
         exclude=set(state.get("seen_ids", [])),
         seed=state.get("user_seed"),
         difficulty=difficulty,
-        rd=state.get("rd"),
     )
     if not puzzle:
         return {"error": "No puzzles available."}

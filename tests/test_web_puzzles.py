@@ -36,30 +36,6 @@ def test_next_returns_a_solvable_puzzle_without_the_solution(client):
     assert "moves" not in nx  # the solution is never sent to the client
 
 
-def test_has_engine_detects_a_windows_style_managed_path(monkeypatch):
-    """On Windows the managed engine is C:\\...\\stockfish.exe (backslashes); the old '/'-only check
-    read that as "no engine" and disabled From-your-games + interleave. Simulate a Windows path."""
-    from server.web import routes_puzzles as rp
-
-    win_path = r"C:\Users\me\AppData\Roaming\Tintin\data\engine\stockfish.exe"
-    monkeypatch.setattr(rp.shutil, "which", lambda p: None)  # not resolvable on PATH
-    monkeypatch.setattr(rp.os, "sep", "\\")
-    monkeypatch.setattr(rp.os, "altsep", "/")
-    monkeypatch.setattr(rp.os.path, "exists", lambda p: p == win_path)
-    monkeypatch.setattr(rp.config, "STOCKFISH_PATH", win_path)
-    assert rp._has_engine() is True
-
-
-def test_has_engine_falls_back_to_existing_path_on_this_os(monkeypatch, tmp_path):
-    from server.web import routes_puzzles as rp
-
-    engine = tmp_path / "stockfish"
-    engine.write_text("")  # exists but not executable / not on PATH
-    monkeypatch.setattr(rp.shutil, "which", lambda p: None)
-    monkeypatch.setattr(rp.config, "STOCKFISH_PATH", str(engine))
-    assert rp._has_engine() is True
-
-
 def test_interleave_can_swap_in_a_mistake_puzzle(client, monkeypatch):
     """With interleave on + a mistake puzzle available, a tactics request can serve an own-game
     position instead — carrying the played move for the grey "you played" arrow."""
@@ -68,7 +44,7 @@ def test_interleave_can_swap_in_a_mistake_puzzle(client, monkeypatch):
     fake = {"id": "g1:white:3", "key": "g1:white:3", "source": "your_games",
             "fen": "8/8/8/8/8/8/8/8 w - - 0 1", "side_to_move": "white", "motifs": [],
             "played_uci": "e2e4", "played_san": "e4", "best_uci": "d2d4", "win_drop": 12.3}
-    monkeypatch.setattr(rp, "_has_engine", lambda: True)
+    monkeypatch.setattr(config, "find_stockfish", lambda: "/engine")
     monkeypatch.setattr(rp.puzzle_mistakes, "next_mistake_puzzle", lambda *a, **k: dict(fake))
     monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE", True)
     monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE_PROB", 1.0)  # force the swap

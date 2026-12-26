@@ -66,10 +66,6 @@ class SettingsPatch(BaseModel):
     web_host: str | None = None
 
 
-def _stockfish_ok(path: str) -> bool:
-    return bool(shutil.which(config.clean_path(path)))
-
-
 @router.get("/settings")
 def get_settings(request: Request) -> dict:
     """Current effective settings + a couple of read-only status flags for the panel."""
@@ -78,7 +74,7 @@ def get_settings(request: Request) -> dict:
     hidden = [] if is_local_client(request) else settings_mod.redact(eff)
     return {
         "settings": eff,
-        "stockfish_ok": _stockfish_ok(eff["stockfish_path"]),
+        "stockfish_ok": bool(config.find_stockfish(eff["stockfish_path"])),
         "data_dir": config.DATA_DIR,
         "web_port": config.WEB_PORT,
         "current_version": config.APP_VERSION,  # shown on the Settings -> About tab
@@ -241,7 +237,7 @@ def post_settings(patch: SettingsPatch, request: Request) -> JSONResponse:
     # machine with no Stockfish yet that would block saving any other setting.
     new_path = config.clean_path(data.get("stockfish_path"))
     path_changed = bool(new_path) and (shutil.which(new_path) or new_path) != config.STOCKFISH_PATH
-    if path_changed and not _stockfish_ok(new_path):
+    if path_changed and not config.find_stockfish(new_path):
         return JSONResponse(
             {"error": f"Stockfish not found or not executable at '{new_path}'."}, status_code=400
         )
@@ -253,7 +249,7 @@ def post_settings(patch: SettingsPatch, request: Request) -> JSONResponse:
             engine.restart()
         except Exception:  # pragma: no cover - defensive; next analysis would surface a real error
             pass
-    stockfish_ok = _stockfish_ok(eff["stockfish_path"])
+    stockfish_ok = bool(config.find_stockfish(eff["stockfish_path"]))
     # The response echoes the new effective settings, so it needs the same redaction as GET: saving
     # any unrelated field from a phone must not hand that phone the stored API keys.
     hidden = [] if local_client else settings_mod.redact(eff)
