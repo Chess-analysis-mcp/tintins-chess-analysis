@@ -316,9 +316,10 @@ elif command -v brew >/dev/null 2>&1; then
      [ "$(brew --prefix 2>/dev/null)" = "/opt/homebrew" ]; then
     BREW_ARCH="arch -arm64"
   fi
-  $BREW_ARCH brew install stockfish || die "Could not install Stockfish via Homebrew. See $LOG."
-else
-  echo "No Stockfish and no Homebrew — downloading Stockfish…"
+  $BREW_ARCH brew install stockfish || echo "Homebrew couldn't install Stockfish."
+fi
+if ! command -v stockfish >/dev/null 2>&1 && [ ! -x "$SF_MANAGED" ]; then
+  echo "Downloading Stockfish…"
   download_stockfish "$SF_MANAGED" \
     || die "Could not download Stockfish. Check your internet connection and reopen the app, or install it from https://stockfishchess.org/download/."
   export STOCKFISH_PATH="$SF_MANAGED"
