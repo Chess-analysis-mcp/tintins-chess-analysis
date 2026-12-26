@@ -74,6 +74,42 @@ def test_cancelling_settings_changes_nothing(board):
     expect(form.get_by_label("Lichess username")).to_have_value("tester")
 
 
+def test_a_new_control_is_filled_and_saved_without_more_code(board):
+    """All a new setting needs on the page is a control with data-setting="<key>"."""
+    saved = []
+
+    def page(route):
+        html = route.fetch().text()
+        route.fulfill(content_type="text/html", body=html.replace(
+            '<div class="set-panel active" data-panel="account">',
+            """<div class="set-panel active" data-panel="account">
+               <label>Demo flag <input type="checkbox" data-setting="demo_flag"></label>
+               <label>Demo key <input type="password" placeholder="usual hint" data-setting="demo_key"></label>
+               <label>Demo choice <select data-setting="demo_choice"><option>a</option></select></label>"""))
+
+    def settings(route):
+        if route.request.method == "POST":
+            saved.append(route.request.post_data_json)
+            return route.continue_()
+        body = route.fetch().json()
+        body["settings"] |= {"demo_flag": True, "demo_key": "", "demo_choice": "set by hand"}
+        body["secrets_hidden"] = ["demo_key"]
+        route.fulfill(json=body)
+
+    board.page.route(board.app.url + "/", page)
+    board.page.route("**/api/settings", settings)
+    board.reload()
+    form = open_settings(board, "Account")
+    expect(form.get_by_label("Demo flag")).to_be_checked()
+    expect(form.get_by_label("Demo key")).to_have_attribute("placeholder", "saved (hidden on other devices)")
+    expect(form.get_by_label("Demo choice")).to_have_value("set by hand")
+    form.get_by_label("Demo flag").uncheck()
+    form.get_by_label("Demo key").fill(" typed ")
+    save(form)
+    assert {k: v for k, v in saved[0].items() if k.startswith("demo")} == {
+        "demo_flag": False, "demo_key": "typed", "demo_choice": "set by hand"}
+
+
 def test_a_wrong_engine_path_is_refused(board):
     board.expect_error("/api/settings")
     form = open_settings(board, "Engine & AI")

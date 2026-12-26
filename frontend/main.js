@@ -104,10 +104,8 @@ let personalizeHistory = true;
 // changed and warn that a restart is needed for a bind-address change to actually take effect.
 let initialLanAccess = false;
 let settingsWebPort = 8765; // last-known port, for the LAN-access hint text
-// True when a custom-model API key is saved but was withheld from this device (see openSettings).
-let llmKeyHidden = false;
-// Same for the Anthropic API key: saved on the host, blanked for anyone on the network.
-let anthropicKeyHidden = false;
+// Credentials that are saved but withheld from this device; their fields show as blank.
+let secretsHidden = [];
 let codexStatus = null;
 let aiOptions = []; // from /api/settings, in order of precedence
 let historyEnabled = true;
@@ -1213,12 +1211,7 @@ async function loadAll() {
     chesscomUsername = (cfg.chesscom_username || "").trim();
     historyEnabled = cfg.history_enabled !== false;
     $("library-sync").disabled = !historyEnabled;
-    autoSync = cfg.chesscom_sync !== false; // default on
-    syncMax = Number(cfg.chesscom_sync_max) || 5;
-    coachAiAuto = !!cfg.coach_ai_auto;
-    personalizeHistory = cfg.personalize_history !== false; // default on
-    puzzleAnimations = cfg.puzzle_animations !== false; // default on
-    puzzleAutoAdvance = cfg.puzzle_auto_advance === true; // default off
+    usePreferences(cfg);
   } catch (_) {}
   if (appUsername) $("lichess-user").placeholder = appUsername;
   if (chesscomUsername) $("chesscom-user").placeholder = chesscomUsername;
@@ -2526,7 +2519,7 @@ function updateLanHint() {
 // The "Send key as" picker only matters once there's a key to send (a local server needs none),
 // so keep it out of the way until the key field has something in it.
 function updateLlmKeyUI() {
-  const hasKey = llmKeyHidden || !!$("set-local-llm-key").value.trim();
+  const hasKey = secretsHidden.includes("local_llm_api_key") || !!$("set-local-llm-key").value.trim();
   $("set-llm-key-header-row").hidden = !hasKey;
 }
 
@@ -2554,7 +2547,7 @@ function updateAiBackendHint() {
   const on = {
     local: !!$("set-local-llm-url").value.trim(),
     codex: $("set-codex-enabled").checked,
-    anthropic: anthropicKeyHidden || !!$("set-anthropic-key").value.trim(),
+    anthropic: secretsHidden.includes("anthropic_api_key") || !!$("set-anthropic-key").value.trim(),
     claude: true, // the default
   };
   // "On" badge on each collapsed option the current fields enable.
@@ -2580,6 +2573,39 @@ function updateSkillUI() {
   }
 }
 
+// The settings the page itself acts on, from /api/app-config or a save.
+function usePreferences(s) {
+  autoSync = s.chesscom_sync !== false;
+  syncMax = Number(s.chesscom_sync_max) || 5;
+  coachAiAuto = !!s.coach_ai_auto;
+  personalizeHistory = s.personalize_history !== false;
+  puzzleAnimations = s.puzzle_animations !== false;
+  puzzleAutoAdvance = !!s.puzzle_auto_advance;
+}
+
+// The controls that map straight to one setting. The few that don't (skill level, review depth,
+// network access) are handled by name in openSettings and saveSettings.
+const settingControls = () => [...document.querySelectorAll("#settings-form [data-setting]")];
+
+function fillSettingControls(s) {
+  for (const el of settingControls()) {
+    const key = el.dataset.setting;
+    if (el.type === "checkbox") {
+      el.checked = s[key];
+      continue;
+    }
+    // A value set by hand (env / settings.json) may not be one of the listed options: add it, so
+    // saving keeps it instead of silently replacing it.
+    if (el.tagName === "SELECT" && ![...el.options].some((o) => o.value === s[key])) {
+      el.add(new Option(`${s[key]} (custom)`, s[key]));
+    }
+    el.value = s[key];
+    // Opened from another device: a saved credential isn't sent here, and a blank field keeps it.
+    el.dataset.placeholder ??= el.placeholder || "";
+    el.placeholder = secretsHidden.includes(key) ? "saved (hidden on other devices)" : el.dataset.placeholder;
+  }
+}
+
 async function openSettings() {
   $("settings-status").textContent = "";
   let data;
@@ -2591,21 +2617,9 @@ async function openSettings() {
     return;
   }
   const s = data.settings || {};
-  $("set-username").value = s.username || "";
-  $("set-chesscom").value = s.chesscom_username || "";
-  $("set-chesscom-sync").checked = s.chesscom_sync !== false; // auto-sync new games (default on)
-  $("set-chesscom-sync-max").value = s.chesscom_sync_max || "5";
+  secretsHidden = data.secrets_hidden;
+  fillSettingControls({ ...s, anthropic_model: s.anthropic_model || "claude-opus-5" });
   updateChesscomSyncUI();
-  $("set-aliases").value = s.aliases || "";
-  $("set-token").value = s.lichess_token || "";
-  // Opened from another device: the saved token isn't sent here, and a blank field keeps it.
-  $("set-token").placeholder = data.lichess_token_hidden
-    ? "saved (hidden on other devices)"
-    : "for higher rate limits";
-  // Coaching memory: load the raw windows into the Advanced fields, then point the
-  // dropdown at whichever preset they match (or "Custom" for any other combination).
-  $("set-recent").value = s.profile_recent || "";
-  $("set-lifetime").value = s.profile_lifetime || "";
   syncProfileModeFromFields();
   // Mistake sensitivity: a stored rating means manual (slider shown); blank means auto-scale.
   const elo = (s.player_elo || "").trim();
@@ -2624,40 +2638,7 @@ async function openSettings() {
     depthSelect.add(new Option(depth + " · Environment default", depth));
   }
   depthSelect.value = depth;
-  $("set-stockfish").value = s.stockfish_path || "";
-  $("set-local-llm-url").value = s.local_llm_base_url || "";
-  $("set-local-llm-model").value = s.local_llm_model || "";
-  $("set-local-llm-key").value = s.local_llm_api_key || "";
-  // Same deal as the Lichess token: a saved key isn't sent to other devices, and a blank field
-  // there keeps it. Locally, blank really means "no key" (a local server needs none).
-  llmKeyHidden = !!data.local_llm_api_key_hidden;
-  $("set-local-llm-key").placeholder = llmKeyHidden
-    ? "saved (hidden on other devices)"
-    : "only for hosted providers (a local server needs none)";
-  const keyHeader = (s.local_llm_api_key_header || "").trim();
-  const keySel = $("set-local-llm-key-header");
-  // A custom header name (set via env or a hand-edited settings.json) isn't one of the presets;
-  // add it as an option so saving from the panel round-trips it instead of silently dropping it.
-  if (keyHeader && !Array.from(keySel.options).some((o) => o.value === keyHeader)) {
-    keySel.add(new Option(`${keyHeader} (custom)`, keyHeader));
-  }
-  keySel.value = keyHeader;
   updateLlmKeyUI();
-  anthropicKeyHidden = !!data.anthropic_api_key_hidden;
-  $("set-anthropic-key").value = s.anthropic_api_key || "";
-  $("set-anthropic-key").placeholder = anthropicKeyHidden
-    ? "saved (hidden on other devices)"
-    : "sk-ant-…";
-  const modelSel = $("set-anthropic-model");
-  const storedModel = (s.anthropic_model || "").trim() || "claude-opus-5";
-  // A model set by hand (env / settings.json) may not be one of the listed options: keep it rather
-  // than silently switching the user to the default on the next save.
-  if (!Array.from(modelSel.options).some((o) => o.value === storedModel)) {
-    modelSel.add(new Option(`${storedModel} (custom)`, storedModel));
-  }
-  modelSel.value = storedModel;
-  $("set-codex-enabled").checked = !!s.codex_enabled;
-  $("set-codex-model").value = s.codex_model || "";
   codexStatus = data.codex || null;
   aiOptions = data.ai_options;
   updateCodexStatus();
@@ -2665,7 +2646,8 @@ async function openSettings() {
   // Open the options already in use, and leave the rest collapsed.
   $("set-ai-opt-local").open = !!$("set-local-llm-url").value.trim();
   $("set-ai-opt-codex").open = $("set-codex-enabled").checked;
-  $("set-ai-opt-anthropic").open = anthropicKeyHidden || !!$("set-anthropic-key").value.trim();
+  $("set-ai-opt-anthropic").open =
+    secretsHidden.includes("anthropic_api_key") || !!$("set-anthropic-key").value.trim();
   // About tab: version, where the data lives, and a clean slate for the update check.
   $("set-version").textContent = `Tintin's AI Chess Analysis v${data.current_version || "?"}`;
   $("set-data-dir").value = data.data_dir || "";
@@ -2673,13 +2655,6 @@ async function openSettings() {
   $("set-update-detail").textContent = "";
   $("set-ollama-status").textContent = "";
   $("set-ollama-pick-row").hidden = true; // picker only appears after a successful Detect
-  $("set-coach-ai-auto").checked = !!s.coach_ai_auto; // auto-generate per game (default off)
-  $("set-coach-ai-persist").checked = s.coach_ai_persist !== false; // remember summaries (default on)
-  $("set-game-rating").checked = s.show_game_rating === true;
-  $("set-personalize").checked = s.personalize_history !== false; // personalize chat (default on)
-  $("set-puzzle-animations").checked = s.puzzle_animations !== false; // solve animations (default on)
-  $("set-puzzle-auto-advance").checked = s.puzzle_auto_advance === true; // auto-next after solve (default off)
-  $("set-puzzle-interleave").checked = s.puzzle_mistake_interleave !== false; // mix in own-game mistakes (default on)
   $("set-sf-status").textContent = data.stockfish_ok
     ? "Stockfish engine found ✓"
     : "Stockfish not found — analysis won't run until this points at the engine.";
@@ -2745,35 +2720,10 @@ async function detectOllama() {
 async function saveSettings(e) {
   e.preventDefault();
   $("settings-status").textContent = "Saving…";
-  const patch = {
-    username: $("set-username").value.trim(),
-    chesscom_username: $("set-chesscom").value.trim(),
-    chesscom_sync: $("set-chesscom-sync").checked,
-    chesscom_sync_max: $("set-chesscom-sync-max").value.trim(),
-    aliases: $("set-aliases").value.trim(),
-    lichess_token: $("set-token").value.trim(),
-    stockfish_path: $("set-stockfish").value.trim(),
-    codex_enabled: $("set-codex-enabled").checked,
-    codex_model: $("set-codex-model").value.trim(),
-    sweep_depth: [14,16,18,20].includes(Number($("set-depth").value))
-      ? Number($("set-depth").value) : undefined,
-    local_llm_base_url: $("set-local-llm-url").value.trim(),
-    local_llm_model: $("set-local-llm-model").value.trim(),
-    local_llm_api_key: $("set-local-llm-key").value.trim(),
-    local_llm_api_key_header: $("set-local-llm-key-header").value.trim(),
-    anthropic_api_key: $("set-anthropic-key").value.trim(),
-    anthropic_model: $("set-anthropic-model").value.trim(),
-    coach_ai_auto: $("set-coach-ai-auto").checked,
-    coach_ai_persist: $("set-coach-ai-persist").checked,
-    show_game_rating: $("set-game-rating").checked,
-    personalize_history: $("set-personalize").checked,
-    puzzle_animations: $("set-puzzle-animations").checked,
-    puzzle_auto_advance: $("set-puzzle-auto-advance").checked,
-    puzzle_mistake_interleave: $("set-puzzle-interleave").checked,
-  };
-  // The Advanced fields are the source of truth (the dropdowns just fill them).
-  patch.profile_recent = $("set-recent").value.trim();
-  patch.profile_lifetime = $("set-lifetime").value.trim();
+  const patch = Object.fromEntries(settingControls().map((el) =>
+    [el.dataset.setting, el.type === "checkbox" ? el.checked : el.value.trim()]));
+  const depth = Number($("set-depth").value);
+  if ([14, 16, 18, 20].includes(depth)) patch.sweep_depth = depth; // not an environment default
   // Auto-scale on -> blank (read each game's Elo); off -> the slider's chosen Elo.
   patch.player_elo = $("set-skill-auto").checked ? "" : $("set-elo").value.trim();
   // Only send the bind address when the box actually changed, so saving anything else never
@@ -2810,12 +2760,7 @@ async function saveSettings(e) {
   }
   // Apply the auto-summary preference without clobbering a summary that's already shown/pending:
   // only act when nothing's there yet (turn-on -> generate now; turn-off -> offer the button).
-  coachAiAuto = !!(res.settings && res.settings.coach_ai_auto);
-  personalizeHistory = !(res.settings && res.settings.personalize_history === false);
-  puzzleAnimations = !(res.settings && res.settings.puzzle_animations === false);
-  puzzleAutoAdvance = !!(res.settings && res.settings.puzzle_auto_advance === true);
-  autoSync = !(res.settings && res.settings.chesscom_sync === false);
-  syncMax = Number(res.settings && res.settings.chesscom_sync_max) || 5;
+  usePreferences(res.settings);
   const card = $("coach-ai");
   const busy = card && !card.hidden && !card.classList.contains("err");
   if (timeline.length && !busy && !reviewFailed) {

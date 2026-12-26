@@ -404,7 +404,8 @@
       </form>
     </div>
 
-    <!-- Settings: edit what used to live in .mcp.json, so the app is standalone. -->
+    <!-- Settings: edit what used to live in .mcp.json, so the app is standalone. A control with
+         data-setting="<key>" is filled and saved by main.js without any more code. -->
     <div id="settings" class="firstrun-overlay" hidden>
       <form id="settings-form" class="firstrun-card settings-card">
         <h2>Settings</h2>
@@ -422,21 +423,21 @@
         <div class="set-panel active" data-panel="account">
           <label class="set-field">
             <span class="set-label">Lichess username <span class="set-opt">(optional)</span></span>
-            <input id="set-username" type="text" autocomplete="off" placeholder="your Lichess handle" />
+            <input id="set-username" data-setting="username" type="text" autocomplete="off" placeholder="your Lichess handle" />
             <span class="set-hint">Lets the app auto-open your latest game, and decides which side is
               “you”, your <b>My games</b>, and your coaching profile.</span>
           </label>
 
           <label class="set-field">
             <span class="set-label">Chess.com username <span class="set-opt">(optional)</span></span>
-            <input id="set-chesscom" type="text" autocomplete="off" placeholder="ChessComUsername" />
+            <input id="set-chesscom" data-setting="chesscom_username" type="text" autocomplete="off" placeholder="ChessComUsername" />
             <span class="set-hint">Your recent Chess.com games are recognised as yours and folded into
               one profile.</span>
           </label>
 
           <label class="set-field set-check">
             <span class="set-check-row">
-              <input id="set-chesscom-sync" type="checkbox" />
+              <input id="set-chesscom-sync" data-setting="chesscom_sync" type="checkbox" />
               <span class="set-label">Automatically sync my games</span>
             </span>
             <span class="set-hint">Finds your new Chess.com and Lichess games and reviews them in the
@@ -446,7 +447,7 @@
 
           <div id="chesscom-sync-max-field" class="set-field" hidden>
             <span class="set-label">How many recent games to check on each site</span>
-            <input id="set-chesscom-sync-max" type="number" min="1" max="50" step="1"
+            <input id="set-chesscom-sync-max" data-setting="chesscom_sync_max" type="number" min="1" max="50" step="1"
               autocomplete="off" inputmode="numeric" />
             <span class="set-hint">Already-reviewed games are skipped — if these are all analyzed
               already, nothing new runs.</span>
@@ -454,14 +455,14 @@
 
           <label class="set-field">
             <span class="set-label">Other accounts <span class="set-opt">(optional)</span></span>
-            <input id="set-aliases" type="text" autocomplete="off" placeholder="my_other_lichess, another_handle" />
+            <input id="set-aliases" data-setting="aliases" type="text" autocomplete="off" placeholder="my_other_lichess, another_handle" />
             <span class="set-hint">Any additional handles that are also you (comma-separated) — they
               fold into one profile. Pin one to a site with “chesscom:handle” if a name clashes.</span>
           </label>
 
           <label class="set-field">
             <span class="set-label">Lichess token <span class="set-opt">(optional)</span></span>
-            <input id="set-token" type="password" autocomplete="off" placeholder="for higher rate limits" />
+            <input id="set-token" data-setting="lichess_token" type="password" autocomplete="off" placeholder="for higher rate limits" />
             <span class="set-hint">A personal access token raises your Lichess fetch rate limit. Leave blank for anonymous access.</span>
           </label>
         </div>
@@ -470,7 +471,7 @@
         <div class="set-panel" data-panel="coaching">
           <label class="set-field set-check">
             <span class="set-check-row">
-              <input id="set-coach-ai-auto" type="checkbox" />
+              <input id="set-coach-ai-auto" data-setting="coach_ai_auto" type="checkbox" />
               <span class="set-label">Automatically generate AI summaries</span>
             </span>
             <span class="set-hint">Auto-write the fuller summary for every game, instead of pressing the
@@ -479,7 +480,7 @@
 
           <label class="set-field set-check">
             <span class="set-check-row">
-              <input id="set-personalize" type="checkbox" />
+              <input id="set-personalize" data-setting="personalize_history" type="checkbox" />
               <span class="set-label">Personalize AI coach with my history</span>
             </span>
             <span class="set-hint">Include your cross-game history so the coach can advise you on recurring
@@ -488,7 +489,7 @@
 
           <label class="set-field set-check">
             <span class="set-check-row">
-              <input id="set-coach-ai-persist" type="checkbox" />
+              <input id="set-coach-ai-persist" data-setting="coach_ai_persist" type="checkbox" />
               <span class="set-label">Remember AI coach summaries between sessions</span>
             </span>
             <span class="set-hint">On (default): a generated summary is saved with the game, so
@@ -498,7 +499,7 @@
 
           <label class="set-field set-check">
             <span class="set-check-row">
-              <input id="set-game-rating" type="checkbox" />
+              <input id="set-game-rating" data-setting="show_game_rating" type="checkbox" />
               <span class="set-label">Show an estimated game rating</span>
             </span>
             <span class="set-hint">A rough guess at how strongly each side played in one game. Don't
@@ -536,12 +537,12 @@
 
           <label class="set-field">
             <span class="set-label">Recent-form window <span class="set-opt">(games)</span></span>
-            <input id="set-recent" type="text" autocomplete="off" inputmode="numeric" />
+            <input id="set-recent" data-setting="profile_recent" type="text" autocomplete="off" inputmode="numeric" />
             <span class="set-hint">How many of your most recent games count as "current form" (0 = all games).</span>
           </label>
           <label class="set-field">
             <span class="set-label">Lifetime window <span class="set-opt">(all, 0, or a number)</span></span>
-            <input id="set-lifetime" type="text" autocomplete="off" />
+            <input id="set-lifetime" data-setting="profile_lifetime" type="text" autocomplete="off" />
             <span class="set-hint">All-time view layered on top: "all" = whole history, a number = last N, 0 = off.</span>
           </label>
         </div>
@@ -550,7 +551,7 @@
         <div class="set-panel" data-panel="puzzles">
           <label class="set-field set-check">
             <span class="set-check-row">
-              <input id="set-puzzle-animations" type="checkbox" />
+              <input id="set-puzzle-animations" data-setting="puzzle_animations" type="checkbox" />
               <span class="set-label">Show solve animations</span>
             </span>
             <span class="set-hint">The square flash, ripple and confetti on a solve (and the shake on a
@@ -559,7 +560,7 @@
           </label>
           <label class="set-field set-check">
             <span class="set-check-row">
-              <input id="set-puzzle-auto-advance" type="checkbox" />
+              <input id="set-puzzle-auto-advance" data-setting="puzzle_auto_advance" type="checkbox" />
               <span class="set-label">Auto-start the next puzzle</span>
             </span>
             <span class="set-hint">After you solve a puzzle, load the next one automatically (after a short
@@ -568,7 +569,7 @@
           </label>
           <label class="set-field set-check">
             <span class="set-check-row">
-              <input id="set-puzzle-interleave" type="checkbox" />
+              <input id="set-puzzle-interleave" data-setting="puzzle_mistake_interleave" type="checkbox" />
               <span class="set-label">Mix in positions from my games</span>
             </span>
             <span class="set-hint">Every so often (about 1 in 5) a tactics puzzle is replaced by a
@@ -609,7 +610,7 @@
 
           <label class="set-field">
             <span class="set-label">Stockfish path</span>
-            <input id="set-stockfish" type="text" autocomplete="off" />
+            <input id="set-stockfish" data-setting="stockfish_path" type="text" autocomplete="off" />
             <span id="set-sf-status" class="set-hint"></span>
           </label>
 
@@ -631,7 +632,7 @@
                 </div>
                 <label class="set-sub">
                   <span class="set-sub-label">URL</span>
-                  <input id="set-local-llm-url" type="text" autocomplete="off" placeholder="http://localhost:11434" />
+                  <input id="set-local-llm-url" data-setting="local_llm_base_url" type="text" autocomplete="off" placeholder="http://localhost:11434" />
                 </label>
                 <label class="set-sub" id="set-ollama-pick-row" hidden>
                   <span class="set-sub-label">Detected</span>
@@ -639,16 +640,16 @@
                 </label>
                 <label class="set-sub">
                   <span class="set-sub-label">Model</span>
-                  <input id="set-local-llm-model" type="text" autocomplete="off" placeholder="e.g. qwen2.5-coder" />
+                  <input id="set-local-llm-model" data-setting="local_llm_model" type="text" autocomplete="off" placeholder="e.g. qwen2.5-coder" />
                 </label>
                 <label class="set-sub">
                   <span class="set-sub-label">API key</span>
-                  <input id="set-local-llm-key" type="password" autocomplete="off"
+                  <input id="set-local-llm-key" data-setting="local_llm_api_key" type="password" autocomplete="off"
                     placeholder="only for hosted providers (a local server needs none)" />
                 </label>
                 <label class="set-sub" id="set-llm-key-header-row" hidden>
                   <span class="set-sub-label">Send as</span>
-                  <select id="set-local-llm-key-header">
+                  <select id="set-local-llm-key-header" data-setting="local_llm_api_key_header">
                     <option value="">Automatic (Bearer, or api-key for Azure)</option>
                     <option value="bearer">Authorization: Bearer</option>
                     <option value="api-key">api-key (Azure OpenAI)</option>
@@ -671,12 +672,12 @@
                 <span class="set-ai-on" hidden>On</span></summary>
               <div class="set-ai-body">
                 <label class="set-check-row set-check">
-                  <input id="set-codex-enabled" type="checkbox" />
+                  <input id="set-codex-enabled" data-setting="codex_enabled" type="checkbox" />
                   <span>Use my ChatGPT subscription</span>
                 </label>
                 <label class="set-sub">
                   <span class="set-sub-label">Model</span>
-                  <input id="set-codex-model" type="text" autocomplete="off" placeholder="blank = Codex's default" />
+                  <input id="set-codex-model" data-setting="codex_model" type="text" autocomplete="off" placeholder="blank = Codex's default" />
                 </label>
                 <span id="set-codex-status" class="set-hint"></span>
                 <details class="set-more">
@@ -697,11 +698,11 @@
               <div class="set-ai-body">
                 <label class="set-sub">
                   <span class="set-sub-label">API key</span>
-                  <input id="set-anthropic-key" type="password" autocomplete="off" placeholder="sk-ant-…" />
+                  <input id="set-anthropic-key" data-setting="anthropic_api_key" type="password" autocomplete="off" placeholder="sk-ant-…" />
                 </label>
                 <label class="set-sub">
                   <span class="set-sub-label">Model</span>
-                  <select id="set-anthropic-model">
+                  <select id="set-anthropic-model" data-setting="anthropic_model">
                     <option value="claude-opus-5">Claude Opus 5 — most capable ($5 / $25 per 1M tokens)</option>
                     <option value="claude-sonnet-5">Claude Sonnet 5 — balanced ($2 / $10)</option>
                     <option value="claude-haiku-4-5">Claude Haiku 4.5 — cheapest ($1 / $5)</option>
