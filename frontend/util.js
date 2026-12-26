@@ -3,13 +3,15 @@ export const $ = (id) => document.getElementById(id);
 export const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 export const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
-// Make a list row work like a button, for the mouse and the keyboard. A click with the mouse gives up
-// the focus, so that Space means "next move" again.
+// After a click with the mouse, take the focus away, so that Space means "next move" again.
+export const dropFocus = (event) => { if (event.detail) document.activeElement?.blur(); };
+
+// Make a list row work like a button, for the mouse and the keyboard.
 export function asButton(row, action) {
   row.tabIndex = 0;
   row.setAttribute("role", "button");
   row.onclick = (event) => {
-    if (event.detail) row.blur();
+    dropFocus(event);
     action();
   };
   row.onkeydown = (event) => {

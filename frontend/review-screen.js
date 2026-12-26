@@ -3,7 +3,7 @@
 import { postJson } from "./api.js";
 import { arrow, chess, drawArrows, drawBoard, isPromotion, squareXY, turnColor } from "./board.js";
 import { badge, describeMove, evaluation, focusStrip, renderPlayers, renderReport, renderStrip } from "./review.js";
-import { $, asButton, clamp, escapeHtml, sleep } from "./util.js";
+import { $, asButton, clamp, dropFocus, escapeHtml, sleep } from "./util.js";
 import { initGraph, renderGraph } from "./win-graph.js";
 
 // The names, link and PGN of the open game, plus the server's whole summary once it is reviewed.
@@ -548,7 +548,9 @@ export function initReviewScreen() {
   $("movelist-expand").onclick = toggleMoveList;
   $("movelist").onclick = (event) => {
     const move = event.target.closest(".ply[data-node]");
-    if (move) openMove(Number(move.dataset.node));
+    if (!move) return;
+    dropFocus(event);
+    openMove(Number(move.dataset.node));
   };
   document.querySelectorAll("[data-panel-view]").forEach((tab) => { tab.onclick = () => showPanel(tab); });
   initGraph((moves) => (moves ? openMove(moves - 1) : gotoNode(0)));

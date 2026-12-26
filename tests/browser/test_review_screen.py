@@ -105,6 +105,20 @@ def test_space_after_opening_a_mistake(opened):
     expect(row).to_be_focused()
 
 
+@pytest.mark.parametrize("moves", ["#move-strip", "#movelist"])
+def test_space_after_opening_a_move(opened, moves):
+    opened.panel("Moves")
+    buttons = opened.page.locator(moves).get_by_role("button")
+    buttons.nth(1).click()
+    opened.shows(game_at(2))
+    opened.page.keyboard.press("Space")
+    opened.shows(game_at(3))
+    buttons.nth(0).focus()
+    opened.page.keyboard.press("Space")
+    opened.shows(game_at(1))
+    expect(buttons.nth(0)).to_be_focused()
+
+
 def test_next_and_previous_mistake(opened):
     following = opened.page.locator("#next-mistake")
     previous = opened.button("Previous mistake", exact=True)

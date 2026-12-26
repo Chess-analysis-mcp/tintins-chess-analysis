@@ -1,5 +1,5 @@
 // Chess report rendering. Only derived facts are trusted as markup.
-import { $, escapeHtml } from "./util.js";
+import { $, dropFocus, escapeHtml } from "./util.js";
 
 const types = {
   brilliant: ["Brilliant", "!!"],
@@ -97,7 +97,9 @@ export function renderStrip(nodes, onMove) {
     <button type="button" data-move="${n.node}" title="${escapeHtml(n.explanation)}">${escapeHtml(n.move_san)}${badge(n.classification)}</button>`).join("");
   strip.onclick = (event) => {
     const btn = event.target.closest("[data-move]");
-    if (btn) onMove(Number(btn.dataset.move));
+    if (!btn) return;
+    dropFocus(event);
+    onMove(Number(btn.dataset.move));
   };
 }
 
