@@ -16,7 +16,7 @@ from server.core import analysis_cache, engine, game_analysis, history, library
 from server.core.session import ReviewSession
 
 _log = logging.getLogger(__name__)
-_locks = [threading.Lock() for _ in range(64)]
+_locks: dict = {}  # library key -> lock
 _sweeps: dict = {}  # library key -> latest progress of the engine run, for others waiting on it
 
 Progress = Callable[[int, int, Optional[float]], None]  # positions done, total, seconds left
@@ -73,7 +73,7 @@ def find(pgn: str, player: str = "auto", *, saved: bool = False) -> Optional[Rev
 @contextmanager
 def _turn(pgn: str, on_progress: Optional[Progress]):
     key = library.key(pgn)
-    lock = _locks[hash(key) % len(_locks)]
+    lock = _locks.setdefault(key, threading.Lock())
     while not lock.acquire(timeout=0.25):
         progress = _sweeps.get(key)
         if on_progress and progress:
