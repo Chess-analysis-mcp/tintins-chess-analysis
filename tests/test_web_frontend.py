@@ -34,15 +34,15 @@ def test_root_serves_the_board_not_a_404():
 
 def test_doctor_endpoint_reports_dependency_status():
     # The setup banner (checkSetup() in main.js) reads /api/doctor; it must always return the three
-    # checks with a boolean `ok`, and flag `claude` as optional so a missing CLI never reads as a
+    # checks with a boolean `ok`, and flag `coach` as optional so a missing AI never reads as a
     # blocker.
     client = TestClient(app_module.create_app())
     r = client.get("/api/doctor")
     assert r.status_code == 200
     checks = r.json()["checks"]
-    for name in ("python", "stockfish", "claude"):
+    for name in ("python", "stockfish", "coach"):
         assert isinstance(checks[name]["ok"], bool)
-    assert checks["claude"].get("optional") is True
+    assert checks["coach"].get("optional") is True
 
 
 def test_packaged_frontend_location_matches_pyproject_force_include():

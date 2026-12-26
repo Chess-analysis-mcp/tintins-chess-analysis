@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from server import claude_bridge, config, mcp_server
+from server import ai_coach, config, mcp_server
 from server.core import brilliance, engine
 from server.core import session as session_mod
 from server.web import routes_history
@@ -112,7 +112,7 @@ def test_a_trial_is_shown_but_nothing_is_saved(board, tmp_path, monkeypatch, lev
     assert trial["trial"] is True and "not saved" in trial["note"]
     assert trial["thresholds"] != normal["thresholds"]
     assert on_screen(board)["thresholds"] == trial["thresholds"]
-    monkeypatch.setattr(claude_bridge, "coach_summary_ai", lambda sess: "About the trial")
+    monkeypatch.setattr(ai_coach, "coach_summary_ai", lambda sess: "About the trial")
     assert board.post("/api/coach").json()["summary"] == "About the trial"
 
     assert saved_files(tmp_path) == files
@@ -164,7 +164,7 @@ def test_the_terminal_reuses_a_saved_review_until_settings_change_or_asked(board
     assert stockfish.runs == 2 and forgotten
 
     monkeypatch.setattr(config, "PLAYER_ELO", 2200)
-    monkeypatch.setattr(claude_bridge, "coach_summary_ai", lambda sess: "Well played")
+    monkeypatch.setattr(ai_coach, "coach_summary_ai", lambda sess: "Well played")
     open_game(board, A)  # the board shows the review it has...
     board.post("/api/coach")  # ...and saving its summary doesn't make it a 2200 review
     assert stockfish.runs == 2

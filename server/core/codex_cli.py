@@ -1,6 +1,6 @@
 """ChatGPT-subscription backend for the in-browser chat + AI coach, via the headless Codex CLI.
 
-The fourth AI backend, alongside the default headless `claude -p` (Claude subscription),
+One of the AI backends, alongside the default headless `claude -p` (Claude subscription),
 `core/local_llm.py` (any OpenAI-compatible URL) and `core/anthropic_api.py` (Anthropic API key).
 This one shells out to OpenAI's `codex exec`, which signs in with the user's **ChatGPT plan**, so
 it costs nothing beyond the subscription. Codex owns the login, token refresh and API rules; we
@@ -20,7 +20,7 @@ re-parses its arguments, so no argument may carry quotes or shell metacharacters
 `-c` values are bare words (Codex takes a value that isn't valid TOML as a literal string), why
 the user-typed model name is validated (`_MODEL_RE`), and why the prompt goes on stdin.
 
-Like the other optional backends, no tools are needed: `claude_bridge` pre-computes every engine
+Like the other optional backends, no tools are needed: `ai_coach` pre-computes every engine
 fact into the prompt text.
 """
 from __future__ import annotations
@@ -34,6 +34,9 @@ import subprocess
 import sys
 
 from server import config
+
+NAME = "your ChatGPT subscription"
+NOTE = ""
 
 # Each call starts a full agent (about 6s for a short answer), and the coach summary is long.
 DEFAULT_TIMEOUT = 300
@@ -173,6 +176,15 @@ def login_status() -> dict:
     # Prints e.g. "Logged in using ChatGPT". An API-key login doesn't count: we force ChatGPT.
     text = f"{proc.stdout}\n{proc.stderr}".lower()
     return {"installed": True, "logged_in": proc.returncode == 0 and "chatgpt" in text}
+
+
+def status() -> dict:
+    """The setup check's line for this backend."""
+    auth = login_status()
+    if auth["logged_in"]:
+        return {"ok": True, "detail": "Codex connected with ChatGPT", "sees_moves": True}
+    return {"ok": False, "detail": "Codex unavailable",
+            "hint": "Sign in with codex login." if auth["installed"] else "Install the Codex CLI."}
 
 
 def _workdir() -> str:

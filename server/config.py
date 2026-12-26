@@ -608,7 +608,7 @@ LOCAL_LLM_API_KEY_HEADER: str = os.environ.get("CHESS_LOCAL_LLM_API_KEY_HEADER",
 # (see server.core.anthropic_api), billed per token instead of riding the Claude subscription that
 # headless `claude -p` uses. Opt-in only: blank means the default subscription path.
 # NOTE the CHESS_ prefix. We deliberately do NOT read ANTHROPIC_API_KEY, because a developer with
-# that exported would otherwise be silently switched onto per-token billing; claude_bridge strips
+# that exported would otherwise be silently switched onto per-token billing; claude_cli strips
 # it from the `claude -p` child env for the same reason.
 ANTHROPIC_API_KEY: str = os.environ.get("CHESS_ANTHROPIC_API_KEY", "").strip()
 ANTHROPIC_MODEL: str = os.environ.get("CHESS_ANTHROPIC_MODEL", "").strip()
@@ -620,7 +620,7 @@ CODEX_ENABLED: bool = os.environ.get("CHESS_CODEX", "0") == "1"
 CODEX_MODEL: str = os.environ.get("CHESS_CODEX_MODEL", "").strip()
 
 # --- Puzzle mode (server.core.puzzles / puzzle_rating) ------------------------------------------
-# A tactical-trainer built on the same substrate (board, engine, claude_bridge, DATA_DIR). Puzzles
+# A tactical-trainer built on the same substrate (board, engine, AI coach, DATA_DIR). Puzzles
 # ship as small compressed JSONL: a committed offline baseline (server/data/puzzles/baseline.jsonl.gz,
 # >=100/band) plus dense per-band shards downloaded on demand (P3) from a SEPARATE data repo so the
 # app's Releases tab stays app-versions-only. Per-user state (rating, seen_ids, streak) lives in

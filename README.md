@@ -510,7 +510,7 @@ server/
                      #   history (game records + motifs + coaching profile), lifecycle watchdog,
                      #   puzzles (Glicko-2 rating, shard fetch, mistake puzzles, storm)
   mcp_server.py      # MCP tools; boots the web server in a background thread
-  claude_bridge.py   # shared chess prompts, chat sessions and provider routing
+  ai_coach.py        # chess prompts for the AI (core/ai.py picks the provider and calls it)
   web/               # FastAPI app + board/chat/puzzle routes + uvicorn runner
 frontend/            # no-build single page (index.html + main.js + styles.css, vendored chessground)
 scripts/             # run_web.py (standalone board), validation/smoke scripts

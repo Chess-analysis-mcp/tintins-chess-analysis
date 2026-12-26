@@ -1,6 +1,6 @@
 """Anthropic Messages API client for the in-browser chat + AI coach ("bring your own key").
 
-The third AI backend, alongside the default headless `claude -p` (the user's Claude subscription,
+One of the AI backends, alongside the default headless `claude -p` (the user's Claude subscription,
 no per-token billing) and `core/local_llm.py` (any OpenAI-compatible local server or hosted
 provider). This one talks to the Anthropic API directly with the user's own API key, which is
 **billed per token** rather than covered by a subscription, so it is opt-in and never a fallback:
@@ -10,7 +10,7 @@ Why a separate module instead of pointing `local_llm` at api.anthropic.com: the 
 the OpenAI chat-completions shape (different endpoint, headers, request and response bodies), so it
 gets the official `anthropic` SDK rather than a hand-rolled compatibility shim.
 
-Like the local path, this needs no tool calling: `claude_bridge` has already pre-computed every
+Like the local path, this needs no tool calling: `ai_coach` has already pre-computed every
 engine fact into the prompt text.
 """
 from __future__ import annotations
@@ -18,6 +18,9 @@ from __future__ import annotations
 import uuid
 
 from server import config
+
+NAME = "the Claude API with your key"
+NOTE = "billed per token"
 
 # Local models are slow and cloud ones aren't, but the caller's timeout covers both paths.
 DEFAULT_TIMEOUT = 600
@@ -42,6 +45,11 @@ _CONVOS: dict[str, list[dict]] = {}
 def is_enabled() -> bool:
     """True when the user has saved an Anthropic API key (so this backend should be used)."""
     return bool((config.ANTHROPIC_API_KEY or "").strip())
+
+
+def status() -> dict:
+    """The setup check's line for this backend."""
+    return {"ok": True, "detail": "Anthropic API selected"}
 
 
 def model() -> str:

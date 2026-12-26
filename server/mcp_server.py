@@ -16,7 +16,7 @@ from typing import Optional
 
 from mcp.server.fastmcp import FastMCP
 
-from server import claude_bridge
+from server import ai_coach
 from server import config
 from server.core import engine
 from server.core import history
@@ -380,8 +380,8 @@ def _coach_facts(prog, outcome: str, is_mistake: bool) -> str:
     """The engine-grounded facts block for the caller to narrate. Best-effort -> '' on any error."""
     try:
         if is_mistake:
-            return claude_bridge._mistake_facts(prog.puzzle, prog.tried)
-        return claude_bridge._puzzle_facts(prog.puzzle, outcome, tried=prog.tried)
+            return ai_coach._mistake_facts(prog.puzzle, prog.tried)
+        return ai_coach._puzzle_facts(prog.puzzle, outcome, tried=prog.tried)
     except Exception:  # pragma: no cover - facts are optional, never break the tool
         return ""
 

@@ -8,7 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from server import claude_bridge as cb
+from server import ai_coach as cb
+from server.core import ai, claude_cli
 
 
 def test_clean_text_strips_control_chars_angle_brackets_and_caps_length():
@@ -75,20 +76,20 @@ def _denied(cmd):
 
 @pytest.fixture
 def no_byo(monkeypatch):
-    monkeypatch.setattr(cb, "_byo_backend", lambda: None)
-    monkeypatch.setattr(cb.shutil, "which", lambda name: "/usr/bin/claude")
+    monkeypatch.setattr(ai, "current", lambda: claude_cli)
+    monkeypatch.setattr(claude_cli, "find_binary", lambda: "/usr/bin/claude")
 
 
 def test_puzzle_coach_call_denies_builtin_tools(monkeypatch, no_byo):
     captured = []
-    monkeypatch.setattr(cb.subprocess, "run", _fake_run(captured))
-    cb._run_puzzle_coach("hello", 5)
+    monkeypatch.setattr(claude_cli.subprocess, "run", _fake_run(captured))
+    cb.explain_puzzle({}, "failed")
     _denied(captured[0])
 
 
 def test_chat_call_denies_builtin_tools_but_keeps_chess_allowlist(monkeypatch, no_byo):
     captured = []
-    monkeypatch.setattr(cb.subprocess, "run", _fake_run(captured))
+    monkeypatch.setattr(claude_cli.subprocess, "run", _fake_run(captured))
     monkeypatch.setattr(cb, "_engine_facts", lambda *a, **k: None)
     monkeypatch.setattr(cb, "_profile_facts", lambda: None)
     monkeypatch.setattr(cb, "_speed_context", lambda: None)
@@ -97,15 +98,15 @@ def test_chat_call_denies_builtin_tools_but_keeps_chess_allowlist(monkeypatch, n
     _denied(cmd)
     assert "--allowedTools" in cmd and "mcp__chess__get_engine_line" in cmd[cmd.index("--allowedTools") + 1]
     # the chess server is still passed explicitly, so strict mode keeps it
-    assert "--mcp-config" in cmd and cmd[cmd.index("--mcp-config") + 1] == str(cb._MCP_CONFIG)
+    assert "--mcp-config" in cmd and cmd[cmd.index("--mcp-config") + 1] == claude_cli._MCP_CONFIG
 
 
 def test_puzzle_and_coach_calls_load_no_mcp_servers(monkeypatch, no_byo):
     captured = []
-    monkeypatch.setattr(cb.subprocess, "run", _fake_run(captured))
+    monkeypatch.setattr(claude_cli.subprocess, "run", _fake_run(captured))
     monkeypatch.setattr(cb, "_profile_facts", lambda: None)
     monkeypatch.setattr(cb, "_game_facts", lambda s: "facts")
-    cb._run_puzzle_coach("hello", 5)
+    cb.explain_puzzle({}, "failed")
     cb.coach_summary_ai(object())
     for cmd in captured:
         assert "--mcp-config" not in cmd
@@ -126,7 +127,7 @@ def test_long_opening_names_are_not_cut_off(monkeypatch):
 
 def test_coach_summary_call_denies_builtin_tools(monkeypatch, no_byo):
     captured = []
-    monkeypatch.setattr(cb.subprocess, "run", _fake_run(captured))
+    monkeypatch.setattr(claude_cli.subprocess, "run", _fake_run(captured))
     monkeypatch.setattr(cb, "_profile_facts", lambda: None)
     monkeypatch.setattr(cb, "_game_facts", lambda s: "facts")
     cb.coach_summary_ai(object())

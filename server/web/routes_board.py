@@ -98,7 +98,7 @@ class BestMovesBody(BaseModel):
 
 @router.get("/doctor")
 def get_doctor() -> dict:
-    """Structured environment self-check for the UI setup banner (Python / Stockfish / claude CLI).
+    """Structured environment self-check for the UI setup banner (Python / Stockfish / AI coach).
     Mirrors `python -m server.doctor`; best-effort, never raises."""
     from server import doctor
 

@@ -122,22 +122,22 @@ def test_run_logs_resolved_puzzles_for_review():
 
 def test_summarize_clean_run_needs_no_llm():
     """A miss-free run is recapped with a canned message (no LLM call, so it works offline)."""
-    from server import claude_bridge
+    from server import ai_coach
 
-    out = claude_bridge.summarize_storm_run([
+    out = ai_coach.summarize_storm_run([
         {"id": "a", "solved": True, "themes": ["fork"]},
         {"id": "b", "solved": True, "themes": ["pin"]},
     ])
-    assert "Clean run" in out["answer"] and out["session_id"] is None
+    assert "Clean run" in out
 
 
 def test_summarize_misses_with_no_motif_label_needs_no_llm():
     """Misses whose only themes are phase/outcome tags don't push the LLM to invent a motif."""
-    from server import claude_bridge
+    from server import ai_coach
 
-    out = claude_bridge.summarize_storm_run([
+    out = ai_coach.summarize_storm_run([
         {"id": "a", "solved": False, "themes": ["opening", "middlegame"]},
         {"id": "b", "solved": True, "themes": ["endgame"]},
     ])
-    # No tactical motif survives the filter -> canned process tip, no session (no LLM call).
-    assert out["session_id"] is None and "1 of 2" in out["answer"]
+    # No tactical motif survives the filter -> canned process tip (no LLM call).
+    assert "1 of 2" in out

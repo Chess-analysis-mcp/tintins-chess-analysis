@@ -200,6 +200,7 @@ def test_explanation_and_follow_up(trainer, outside):
     page.locator("#pz-chat-send").click()
     chat = page.locator("#pz-chat-messages .chat-msg")
     expect(chat).to_have_text(["Why does it work?", "Both pieces are attacked."])
+    assert "It is a **fork**." in [m["content"] for m in outside.ai_prompts[-1]], "the explanation was forgotten"
     ask.fill("Which ones?")
     ask.press("Enter")
     expect(chat).to_have_text(["Why does it work?", outside.ai_reply, "Which ones?", outside.ai_reply])

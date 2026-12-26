@@ -58,7 +58,7 @@ let evalShapes = []; // extra board shapes from the last /api/evaluate (e.g. red
 // can ground "why is this bad?" on the exact move regardless of timeline vs. explore mode.
 let chatFen = null;
 let chatMove = null;
-let chatSession = null; // claude -p session id, threaded across questions
+let chatSession = null; // AI conversation id, threaded across questions
 let chatGen = 0; // bumped on each game open; invalidates an in-flight restoreChat for the old game
 
 // History panel + progressive (navigate-while-analyzing) open.
@@ -109,6 +109,7 @@ let llmKeyHidden = false;
 // Same for the Anthropic API key: saved on the host, blanked for anyone on the network.
 let anthropicKeyHidden = false;
 let codexStatus = null;
+let aiOptions = []; // from /api/settings, in order of precedence
 let historyEnabled = true;
 let settingsLanIp = null; // this computer's LAN address (from /api/settings), for the same hint
 
@@ -924,7 +925,7 @@ const escapeHtml = (s) =>
   s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
 
 // Themes that describe a puzzle's length/format/phase/outcome, not a tactical motif — mirrors
-// `_STORM_NON_MOTIF_THEMES` in claude_bridge.py so a review row labels the real motif (fork/pin/…)
+// `_STORM_NON_MOTIF_THEMES` in ai_coach.py so a review row labels the real motif (fork/pin/…)
 // rather than "middlegame". Falls back to the raw themes when nothing tactical is tagged.
 const NON_MOTIF_THEMES = new Set([
   "oneMove", "short", "long", "veryLong", "master", "masterVsMaster", "superGM",
@@ -1292,7 +1293,7 @@ async function checkSetup() {
     return;
   }
   const sf = checks.stockfish || { ok: true };
-  const cl = checks.coach || checks.claude || { ok: true };
+  const cl = checks.coach || { ok: true };
   $("coach-connection").textContent = cl.ok ? "Snowie · " + (cl.detail || "AI coach") : "Snowie · Coach disconnected";
   $("connection-state").textContent = cl.ok ? cl.detail : cl.hint;
   $("coach-connection").classList.toggle("connected", !!cl.ok);
@@ -2556,38 +2557,26 @@ function updateCodexStatus() {
   el.classList.toggle("set-warn", !!s && $("set-codex-enabled").checked && !(s.installed && s.logged_in));
 }
 
-// Several backends can answer the "why?" chat, so spell out which one the current fields select.
-// Precedence matches claude_bridge._byo_backend: custom URL > ChatGPT (Codex) > API key > claude.
+// Several backends can answer the "why?" chat, so spell out which one the current fields select:
+// the first one that's on, in the server's order of precedence.
 function updateAiBackendHint() {
-  const url = $("set-local-llm-url").value.trim();
-  const codex = $("set-codex-enabled").checked;
-  const key = anthropicKeyHidden || !!$("set-anthropic-key").value.trim();
-  const el = $("set-ai-backend");
-  if (!el) return;
+  const on = {
+    local: !!$("set-local-llm-url").value.trim(),
+    codex: $("set-codex-enabled").checked,
+    anthropic: anthropicKeyHidden || !!$("set-anthropic-key").value.trim(),
+    claude: true, // the default
+  };
   // "On" badge on each collapsed option the current fields enable.
-  const on = { local: !!url, codex, anthropic: key };
-  for (const [name, isOn] of Object.entries(on)) {
-    const badge = document.querySelector(`#set-ai-opt-${name} .set-ai-on`);
-    if (badge) badge.hidden = !isOn;
-  }
-  // Precedence: custom model > ChatGPT > API key, so name the one that's live and any it overrides.
-  let name, note = "";
-  if (url) {
-    name = "your own model";
-    if (codex || key) note = " (it overrides the other option you set)";
-  } else if (codex) {
-    name = "your ChatGPT subscription";
-    if (key) note = " (it overrides the Claude API key)";
-  } else if (key) {
-    name = "the Claude API with your key";
-    note = " (billed per token)";
-  } else {
-    name = "your Claude subscription";
-    note = " (no extra cost)";
-  }
+  document.querySelectorAll(".set-ai-opt").forEach((opt) => {
+    opt.querySelector(".set-ai-on").hidden = !on[opt.id.replace("set-ai-opt-", "")];
+  });
+  const [using, ...rest] = aiOptions.filter((o) => on[o.id]);
+  if (!using) return; // settings failed to load
+  const unused = rest.filter((o) => o.id !== "claude").map((o) => o.name);
+  const note = unused.length ? `it overrides ${unused.join(" and ")}` : using.note;
   const b = document.createElement("b");
-  b.textContent = name;
-  el.replaceChildren("Now using: ", b, note);
+  b.textContent = using.name;
+  $("set-ai-backend").replaceChildren("Now using: ", b, note && ` (${note})`);
 }
 
 // Show/hide the slider to match the checkbox and refresh the readout.
@@ -2679,6 +2668,7 @@ async function openSettings() {
   $("set-codex-enabled").checked = !!s.codex_enabled;
   $("set-codex-model").value = s.codex_model || "";
   codexStatus = data.codex || null;
+  aiOptions = data.ai_options;
   updateCodexStatus();
   updateAiBackendHint();
   // Open the options already in use, and leave the rest collapsed.
@@ -4786,7 +4776,7 @@ function setPuzzleDifficulty(which) {
 // opening this board on a phone on the same Wi-Fi, or explains how to turn network access on. The
 // state comes from /api/phone-access, the same source the AI chat uses, so both agree.
 // "Problems connecting?": collapsed by default (a native <details>), opened only if the user presses it.
-// Keep in sync with the troubleshooting line in claude_bridge._APP_HELP so the chat says the same.
+// Keep in sync with the troubleshooting line in ai_coach._APP_HELP so the chat says the same.
 const PHONE_HELP_HTML =
   `<details class="pp-help"><summary>Problems connecting?</summary><ul>` +
   `<li><b>Same Wi-Fi.</b> The phone has to be on the same Wi-Fi as this computer. Mobile data (4G/5G) won't work, so turn Wi-Fi on on the phone.</li>` +

@@ -107,7 +107,7 @@ def test_choosing_an_ai_provider(board):
     expect(using).to_contain_text("billed per token")
     form.get_by_text("ChatGPT subscription", exact=True).click()
     form.get_by_label("Use my ChatGPT subscription").check()
-    expect(using).to_contain_text("your ChatGPT subscription")
+    expect(using).to_contain_text("your ChatGPT subscription (it overrides the Claude API with your key)")
     form.get_by_role("button", name="Cancel").click()
 
 

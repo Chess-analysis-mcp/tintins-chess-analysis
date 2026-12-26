@@ -104,12 +104,12 @@ def test_auto_side_uses_handles_learned_from_uploads():
 
 
 def test_my_profile_is_independent_of_the_open_game(monkeypatch):
-    from server import claude_bridge
+    from server import ai_coach
     from server.core import puzzles
 
     calls = []
     monkeypatch.setattr(history, "get_profile", lambda *a, **k: calls.append("session") or {})
     monkeypatch.setattr(history, "get_my_profile", lambda *a, **k: calls.append("mine") or {})
     puzzles.weakness_themes({})
-    claude_bridge._profile_facts()
+    ai_coach._profile_facts()
     assert calls == ["mine", "mine"]
