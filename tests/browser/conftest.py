@@ -1,8 +1,9 @@
 """Fixtures for the real-browser tests. Every test runs twice: on a desktop and on a phone screen.
 
 Run them with
-    pip install playwright && python -m playwright install chromium
-    python -m pytest tests/browser
+    pip install playwright pytest-xdist && python -m playwright install chromium
+    python -m pytest tests/browser -n 8
+Each of the eight processes has its own browser, apps, ports and data folders.
 They are skipped when Playwright or its browser is missing, unless REQUIRE_BROWSER=1 (set in CI).
 """
 import os

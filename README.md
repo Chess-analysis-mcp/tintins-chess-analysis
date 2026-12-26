@@ -487,11 +487,12 @@ uv run --locked --extra dev pytest
 ```
 
 The tests in `tests/browser` drive the board in a real browser, on a desktop and a phone screen, and
-are skipped unless you add it (macOS and Linux, about ten minutes):
+are skipped unless you add it (macOS and Linux). `-n 8` runs eight at a time, which takes about two
+minutes instead of eight:
 
 ```bash
 uv run --locked --extra dev --extra browser playwright install --only-shell chromium
-uv run --locked --extra dev --extra browser pytest tests/browser
+uv run --locked --extra dev --extra browser pytest tests/browser -n 8
 ```
 
 The regular suite uses mocks. To include the historical sacrifice tests, set

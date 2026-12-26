@@ -185,14 +185,10 @@ class App:
         engine = folder / "engine.sh"
         engine.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{HERE / "fake_engine.py"}"\n')
         engine.chmod(0o755)
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            self.port = probe.getsockname()[1]
-        self.url = f"http://127.0.0.1:{self.port}"
         # Built from nothing, so no setting, key or AI program of the machine's owner can leak in.
         self.env = {
             "PATH": "/usr/bin:/bin", "HOME": str(folder), "TMPDIR": str(folder), "PYTHONDONTWRITEBYTECODE": "1",
-            "CHESS_DATA_DIR": str(self.data), "CHESS_WEB_PORT": str(self.port), "CHESS_WEB_OPEN": "0",
+            "CHESS_DATA_DIR": str(self.data), "CHESS_WEB_OPEN": "0",
             "CHESS_APP_MODE": "1" if app_mode else "0", "CHESS_USERNAME": username,
             "STOCKFISH_PATH": str(engine), "FAKE_ENGINE_HOLD": str(self.hold),
             "CHESS_UPDATE_CHECK": "0", "CHESS_PUZZLE_DOWNLOAD": "0", "CHESS_TABLEBASE": "0",
@@ -202,7 +198,17 @@ class App:
             "HTTP_PROXY": outside.url, "HTTPS_PROXY": outside.url, "NO_PROXY": "127.0.0.1,localhost",
             **(env or {}),
         }
-        self.start()
+        for last_try in (False, False, True):
+            with socket.socket() as probe:
+                probe.bind(("127.0.0.1", 0))
+                port = probe.getsockname()[1]
+            self.url = f"http://127.0.0.1:{port}"
+            self.env["CHESS_WEB_PORT"] = str(port)
+            try:
+                return self.start()
+            except AssertionError:  # another test process may have taken the port in the meantime
+                if last_try:
+                    raise
 
     def start(self):
         with self.log.open("ab") as log:
@@ -212,13 +218,14 @@ class App:
         deadline = time.monotonic() + 60
         while True:
             try:
-                self.get("/api/app-config")
-                return
+                if self.get("/api/settings")["data_dir"] == str(self.data):  # this app, not a neighbour's
+                    return
             except OSError:
-                if self.process.poll() is not None or time.monotonic() > deadline:
-                    self.stop()
-                    raise AssertionError("The app didn't start:\n" + self.log.read_text(errors="replace")) from None
-                time.sleep(0.05)
+                pass
+            if self.process.poll() is not None or time.monotonic() > deadline:
+                self.stop()
+                raise AssertionError("The app didn't start:\n" + self.log.read_text(errors="replace"))
+            time.sleep(0.05)
 
     def stop(self):
         """Stops the app and its engines, which share a process group of their own."""
@@ -414,7 +421,11 @@ class Board:
         return self.puzzle()
 
     def puzzle(self, other_than=None):
-        """The puzzle on the board, recognised by its position once the opponent's move has been played."""
+        """The puzzle on the board, recognised by its position once the opponent's move has been played.
+
+        `other_than` waits for the next one. The trainer and a Storm run each avoid repeating themselves,
+        but one can show what the other just did, so don't use it across the two.
+        """
         known = puzzles_by_position()
         pieces = self.eventually(self.pieces, lambda seen: seen in known and known[seen] != other_than, "a puzzle")
         return known[pieces]
