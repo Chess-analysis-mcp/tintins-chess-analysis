@@ -66,7 +66,6 @@ let analyzing = false; // true during phase 1: provisional PGN timeline, no engi
 let historyMode = "normal"; // "normal" (local games) | "lichess" | "chesscom" | "paste"
 let myPlayerId = ""; // configured user's id, for inferring side on lichess lookups
 let pollTimer = null; // analysis-status poller
-let batchInfo = null; // {total, self_handle, lastDone} while a multi-game upload is analyzing
 let lichessCount = 5; // how many recent lichess games to show ("Load more" grows it)
 let lichessUser = ""; // the handle currently shown in lichess mode (for "Load more")
 const LICHESS_PAGE = 5; // initial count + how many more each "Load more"
@@ -1850,27 +1849,25 @@ function renderProgress(st) {
   const fill = $("analysis-progress-fill");
   const label = $("analysis-progress-label");
   if (!fill || !label) return;
-  // Multi-game batch: prefix the per-game bar with "Game k of N".
-  const multi = st && (st.total_games || 1) > 1;
-  const prefix = multi ? `Game ${st.current_game} of ${st.total_games} · ` : "";
   const done = st && st.total ? st.done : 0;
   const total = st && st.total ? st.total : 0;
   const eta = st ? st.eta_seconds : null;
   if (!total || eta == null) {
     fill.classList.add("indeterminate");
-    label.textContent = `${prefix}Analyzing… estimating time`;
+    label.textContent = "Analyzing… estimating time";
     return;
   }
   fill.classList.remove("indeterminate");
   const pct = Math.max(0, Math.min(100, Math.round((done / total) * 100)));
   fill.style.width = pct + "%";
   const secs = Math.max(1, Math.round(eta));
-  label.textContent = `${prefix}Analyzing… ${pct}% · ~${secs}s left`;
+  label.textContent = `Analyzing… ${pct}% · ~${secs}s left`;
 }
 
 // Set up the board to navigate a PGN immediately (provisional timeline, no engine yet) and reset
 // per-game UI state. Shared by single-game opens and the first game of a batch upload.
-function beginProvisional(pgn, side, metaText) {
+function beginProvisional(pgn, side) {
+  stopPolling(); // the previous game's status must not answer for this one
   analyzing = true;
   showReviewError("");
   currentMistake = -1;
@@ -1921,8 +1918,7 @@ function beginProvisional(pgn, side, metaText) {
     applyEvalBarTheme();
     renderMoveList(); // provisional notation: navigable immediately, glyphs fill in later
     gotoNode(0);
-    const tail = metaText || "analyzing… you can step through the moves now (← / →)";
-    setGameMeta(hdr.white, hdr.black, currentGameUrl, ` — ${tail}`);
+    setGameMeta(hdr.white, hdr.black, currentGameUrl, " — analyzing… you can step through the moves now (← / →)");
   } else {
     timeline = [];
     renderMoveList();
@@ -1956,7 +1952,6 @@ function reviewOtherSide() {
 }
 
 async function openGame(pgn, side, source = "pgn", saved = true) {
-  batchInfo = null; // a single open is not a batch
   closeHistoryDrawer(); // on small screens the drawer covers the board — get out of the way
   beginProvisional(pgn, side);
   // AWAIT the POST: jobs.start switches the server's session/job synchronously, so by the time it
@@ -1972,13 +1967,17 @@ async function openGame(pgn, side, source = "pgn", saved = true) {
     }).then((r) => r.json());
   } catch (_) {}
   if (!st || (st.error && st.status !== "error")) { onAnalysisError(st?.error || "Could not open game."); return; }
-  if (st && st.status === "ready") { onAnalysisReady(); return; }
-  if (st && st.status === "error") { onAnalysisError(st.error, st.retryable); return; }
-  startPolling();
+  followReview(st);
 }
 
-// Analyze a multi-game PGN (e.g. a Chess.com export): the backend splits + analyzes each game in
-// the background and records them to "My games"; we show the first game while the rest run.
+function followReview(st) {
+  if (st.status === "ready") onAnalysisReady();
+  else if (st.status === "error") onAnalysisError(st.error, st.retryable);
+  else startPolling();
+}
+
+// Open the first game of a multi-game PGN (e.g. a Chess.com export). The server reviews the rest in
+// the background, and My games follows them.
 async function openBatch(pgnText, side, username) {
   let res;
   try {
@@ -1991,39 +1990,32 @@ async function openBatch(pgnText, side, username) {
     $("history-status").textContent = "Could not start analysis.";
     return;
   }
-  if (res.error || !res.total_games) {
+  if (!res.first_pgn) {
     $("history-status").textContent = res.error || "No valid games found in that PGN.";
     return;
   }
-  batchInfo = { total: res.total_games, self_handle: res.self_handle, lastDone: -1 };
-  const who = res.self_handle ? ` as ${res.self_handle}` : "";
-  $("history-status").textContent = `Analyzing ${res.total_games} games${who} → they'll appear in My games.`;
   closeHistoryDrawer(); // on small screens the drawer covers the board — get out of the way
-  beginProvisional(res.first_pgn, res.first_side, `Analyzing game 1 of ${res.total_games}…`);
-  startPolling();
+  beginProvisional(res.first_pgn, res.first_side);
+  activateTab("normal");
+  loadHistory();
+  followReview(res);
 }
 
 function startPolling() {
   stopPolling();
-  pollTimer = setInterval(async () => {
+  const timer = pollTimer = setInterval(async () => {
     let st;
     try {
       st = await fetch("/api/analysis-status").then((r) => r.json());
     } catch (_) {
       return;
     }
-    // Batch: surface each finished game in "My games" as it lands.
-    if (batchInfo && st.done_games != null && st.done_games !== batchInfo.lastDone) {
-      batchInfo.lastDone = st.done_games;
-      if (historyMode === "normal") loadHistory();
-    }
+    if (timer !== pollTimer) return; // another game was opened meanwhile
     if (st.status === "ready") {
       stopPolling();
       onAnalysisReady();
     } else if (st.status === "error") {
-      // Terminal. In a batch this means every game failed; while others remain it stays pending.
       stopPolling();
-      batchInfo = null;
       onAnalysisError(st.error, st.retryable);
     } else {
       renderProgress(st); // pending: advance the bar / ETA
@@ -2036,12 +2028,12 @@ function stopPolling() {
 }
 
 async function onAnalysisReady() {
-  // Where the user navigated during phase 1 — only meaningful if a provisional timeline existed
-  // for THIS game (when the PGN couldn't be replayed client-side, `cur` is a stale index from the
-  // previous game and honouring it would land on an arbitrary move with no mistake selected).
-  const prevCur = timeline.length ? cur : 0;
   const session = await fetch("/api/session").then((r) => r.json());
   const tl = await fetch("/api/timeline").then((r) => r.json());
+  // Where the user navigated during phase 1, or while the above loaded — only meaningful if a
+  // provisional timeline existed for THIS game (when the PGN couldn't be replayed client-side,
+  // `cur` is a stale index from the previous game and would land on an arbitrary move).
+  const prevCur = timeline.length ? cur : 0;
   if (session.empty) return; // superseded/cleared
   analyzing = false;
   setAnalyzingUI(false); // hides the progress bar
@@ -2056,16 +2048,7 @@ async function onAnalysisReady() {
   else gotoNode(clamp(prevCur, 0, timeline.length - 1));
   restoreChat(); // repopulate this game's in-memory Q&A (if we've chatted about it this session)
   prepareCoachAI(session); // timeline is set now → show saved summary, auto-generate, or offer button
-  if (batchInfo) {
-    // Whole upload done: surface every game in "My games".
-    const n = batchInfo.total;
-    const who = batchInfo.self_handle ? ` as ${batchInfo.self_handle}` : "";
-    batchInfo = null;
-    activateTab("normal");
-    loadHistory(`Analyzed ${n} game${n === 1 ? "" : "s"}${who}. Showing the first below.`);
-  } else if (historyMode === "normal") {
-    loadHistory(); // the just-analyzed game now appears in the list
-  }
+  if (historyMode === "normal") loadHistory(); // the just-analyzed game now appears in the list
 }
 
 function showReviewError(msg, retryable = true) {

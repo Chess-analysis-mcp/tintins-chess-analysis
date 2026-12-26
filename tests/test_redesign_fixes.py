@@ -61,7 +61,7 @@ def board(monkeypatch, tmp_path, scores):
     monkeypatch.setattr(config, "ANALYSIS_CACHE_ENABLED", True)
     previous = session_mod.get_session()
     yield TestClient(create_app(), raise_server_exceptions=False)
-    jobs._sync_queue.join()
+    jobs._queue.join()
     session_mod.set_session(previous)
     config._compose_identity(*config_before)
 
@@ -171,7 +171,7 @@ def test_sync_skips_variants_and_uses_the_shared_game_count(board, monkeypatch):
     monkeypatch.setattr(routes_history.lichess, "fetch_user_games", fetch)
     monkeypatch.setattr(config, "CHESSCOM_SYNC_MAX", 7)
     assert board.post("/api/sync/lichess").json()["new_games"] == 1
-    jobs._sync_queue.join()
+    jobs._queue.join()
     assert asked == [7]
     assert [g["game_url"] for g in board.get("/api/history").json()["games"]] == [LICHESS.format(4)]
 
@@ -185,7 +185,7 @@ def test_a_failing_synced_game_is_retried_once_then_waits_for_the_user(board, mo
     monkeypatch.setattr(routes_history.lichess, "fetch_user_games", lambda *a, **k: [remote(pgn_of(5))])
     for _ in range(4):
         board.post("/api/sync/lichess")
-        jobs._sync_queue.join()
+        jobs._queue.join()
     assert len(attempts) == 2
     assert board.get("/api/history").json()["games"][0]["state"] == "failed"
     monkeypatch.setattr(game_analysis, "analyze_game", analyze_game)
@@ -298,7 +298,7 @@ def test_the_update_does_not_look_like_a_change_in_form(tmp_path):
 def test_an_upload_where_every_game_is_a_variant_ends_with_a_final_error(board):
     review(board, pgn_of())
     two = '[Variant "Crazyhouse"]\n[White "a"]\n\n1. e4 e5 *\n\n[Variant "Crazyhouse"]\n[White "b"]\n\n1. d4 d5 *\n'
-    assert board.post("/api/analyze-batch", json={"pgn": two}).json()["total_games"] == 2
+    assert board.post("/api/analyze-batch", json={"pgn": two}).status_code == 200
     status = finish(board)
     assert status["status"] == "error" and status["retryable"] is False
     # The game that was open before must not answer for the failed one.
@@ -342,11 +342,11 @@ def test_opening_a_failed_game_gives_sync_another_chance(board, monkeypatch):
     monkeypatch.setattr(routes_history.lichess, "fetch_user_games", lambda *a, **k: [remote(pgn_of(8))])
     for _ in range(3):
         board.post("/api/sync/lichess")
-        jobs._sync_queue.join()
+        jobs._queue.join()
     assert review(board, pgn_of(8))["status"] == "error"
     monkeypatch.setattr(game_analysis, "analyze_game", analyze_game)
     board.post("/api/sync/lichess")
-    jobs._sync_queue.join()
+    jobs._queue.join()
     assert board.get("/api/history").json()["games"][0]["state"] == "reviewed"
 
 

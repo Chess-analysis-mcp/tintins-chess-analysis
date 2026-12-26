@@ -85,7 +85,8 @@ def test_uploading_many_games_at_once(open_board):
     panel.get_by_placeholder("Paste a PGN here").fill(GAME)
     expect(status(board)).to_contain_text("1 game ready")
     board.paste("\n".join(small_games(12)))
-    board.shows(chess.Board())  # the first game is on the board right away
+    expect(board.page.locator("#player-top")).to_contain_text("Opponent1")  # on the board right away
+    board.shows(chess.Board())
     board.button("Next move", exact=True).click()
     board.shows(after(["e4"]))
     board.review_ready()
@@ -95,6 +96,53 @@ def test_uploading_many_games_at_once(open_board):
     panel.get_by_role("button", name="Show more (2)").click()
     expect(board.rows()).to_have_count(12)
     expect(board.rows().filter(has_text="%")).to_have_count(12)  # every one gets its review
+
+
+def test_an_upload_goes_on_while_another_game_is_open(board):
+    with board.app.engine_on_hold():
+        board.paste("\n".join(small_games(4)))
+        expect(board.page.locator("#engine-depth")).to_have_text("Analyzing…")
+        board.games("My games")
+        expect(status(board)).to_have_text("3 awaiting analysis")
+        expect(board.rows().filter(has_text="Queued")).to_have_count(3)
+        board.open_saved("Rival", mistakes=2)
+        board.button("Next move", exact=True).click()
+        board.shows(game_at(1))
+    board.games()
+    expect(board.rows().filter(has_text="%")).to_have_count(6)  # the list follows by itself
+    expect(status(board)).to_have_text("")
+    board.review_ready(mistakes=2)
+    board.shows(game_at(1))
+
+
+def test_an_upload_cut_short_by_a_restart(open_board):
+    board = open_board()
+    with board.app.engine_on_hold():
+        board.paste("\n".join(small_games(3)))
+        expect(board.page.locator("#engine-depth")).to_have_text("Analyzing…")
+        board.games("My games")
+        expect(status(board)).to_have_text("2 awaiting analysis")
+        board.page.goto("about:blank")
+        board.app.stop()
+    board.app.start()
+    board.page.goto("/")
+    board.games("My games")
+    expect(board.rows().filter(has_text="Not reviewed")).to_have_count(3)
+    board.rows().filter(has_text="Opponent2").click()
+    board.review_ready()
+
+
+def test_an_upload_that_starts_with_a_bad_game(open_board):
+    board = open_board()
+    variant = small_games(1)[0].replace("[White ", '[Variant "Crazyhouse"]\n[White ')
+    board.paste("\n".join([variant.replace("Small000", "Crazy000"), MATED]))
+    board.review_ready(mistakes=1)
+    expect(board.page.locator("#review-error")).to_be_hidden()
+    board.button("Next move", exact=True).click()
+    board.shows(after(["e4"]))
+    expect(board.page.locator("#player-bottom")).to_contain_text("tester")
+    board.games("My games")
+    expect(board.rows()).to_have_count(1)
 
 
 def test_the_paste_tab_counts_games(board):

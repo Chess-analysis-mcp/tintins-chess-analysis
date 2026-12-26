@@ -155,30 +155,26 @@ def post_analyze(body: AnalyzeBody) -> JSONResponse:
 
 @router.post("/analyze-batch")
 def post_analyze_batch(body: AnalyzeBatchBody) -> JSONResponse:
-    """Analyse a multi-game PGN (e.g. a Chess.com export) in the background, recording each game so
-    the whole upload appears in "My games". Returns immediately with the game count + the first
-    game (so the board can show it while the rest run)."""
+    """Save every game of a PGN file (e.g. a Chess.com export), open the first and queue the rest.
+    Returns the board's status and the first game."""
     games = multipgn.split_pgn(body.pgn or "")
     if not games:
         return JSONResponse({"error": "No valid games found in that PGN."}, status_code=400)
 
     prefer = [config.USERNAME] + [a for _, a in config.USERNAME_ALIASES]
     self_handle = (body.username or "").strip() or multipgn.detect_self_handle(games, prefer=prefer)
-    first_headers = multipgn.headers_of(games[0])
-    platform = history._platform_from_headers(first_headers)
+    platform = history._platform_from_headers(multipgn.headers_of(games[0]))
     sides = [_side_for(multipgn.headers_of(g), self_handle, body.player) for g in games]
 
+    if self_handle and config.HISTORY_ENABLED:
+        try:
+            history.ensure_self_alias(self_handle, platform)  # before any of the games is recorded
+        except Exception:  # noqa: BLE001 - a full disk must not stop the upload
+            pass
     library.save([(pgn, "", side) for pgn, side in zip(games, sides)], "pgn")
-    jobs.start_batch(games, sides, self_handle=self_handle, platform=platform)
-    return JSONResponse(
-        {
-            "status": "pending",
-            "total_games": len(games),
-            "first_pgn": games[0],
-            "first_side": sides[0],
-            "self_handle": self_handle,
-        }
-    )
+    # A reimport keeps the review it has, whatever its depth.
+    status = jobs.start(games[0], sides[0], saved=True, rest=list(zip(games, sides))[1:])
+    return JSONResponse({**status, "first_pgn": games[0], "first_side": sides[0]})
 
 
 @router.get("/analysis-status")

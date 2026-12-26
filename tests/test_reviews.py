@@ -222,9 +222,9 @@ def test_the_same_game_is_never_analysed_twice_at_once(board, stockfish, monkeyp
         stockfish.release.set()
         answer.result(10)
     until(lambda: board.get("/api/analysis-status").json()["status"] == "ready")
+    until(lambda: board.get("/api/history").json()["pending"] == 0)
     assert stockfish.most_active == 1
     assert stockfish.runs == 2  # A once, B once
-    until(lambda: board.get("/api/history").json()["pending"] == 0)
 
 
 def test_a_failed_review_does_not_block_the_next_one(board, stockfish):
@@ -238,3 +238,113 @@ def test_a_failed_review_does_not_block_the_next_one(board, stockfish):
     stockfish.broken = False
     open_game(board, A)
     assert states(board) == {A: "reviewed"}
+
+
+# --- uploads of many games -----------------------------------------------------------------
+C, D, E = pgn_of(3, "1. c4 c5 2. g3 g6"), pgn_of(4, "1. Nf3 d5 2. g3 c6"), pgn_of(5, "1. b3 e5 2. Bb2 Nc6")
+ODD = '[Variant "Crazyhouse"]\n[White "tester"]\n[Black "Rival"]\n\n1. e4 e5 *'
+
+
+def upload(board, *games, **body):
+    response = board.post("/api/analyze-batch", json={"pgn": "\n\n".join(games), "player": "white", **body})
+    assert response.status_code == 200
+    return response.json()
+
+
+def all_done(board):
+    until(lambda: board.get("/api/analysis-status").json()["status"] != "pending"
+          and board.get("/api/history").json()["pending"] == 0)
+
+
+def saved_states(board):
+    """Game number -> state (an upload may save a game with other white space than the test has)."""
+    return {g["game_url"][-1]: g["state"] for g in board.get("/api/history").json()["games"]}
+
+
+def test_an_upload_goes_on_whatever_is_opened_meanwhile(board, stockfish):
+    stockfish.hold = True
+    upload(board, B, A, C)
+    assert stockfish.reached.wait(10)  # the queue is at A
+    until(lambda: board.get("/api/analysis-status").json()["status"] == "ready")
+    assert on_screen(board)["pgn"].strip() == B
+    assert board.get("/api/history").json()["pending"] == 2
+    assert saved_states(board) == {"1": "queued", "2": "reviewed", "3": "queued"}
+    open_game(board, D)  # doesn't wait for the queue
+    assert on_screen(board)["pgn"] == D
+    mcp_server.analyze_game(E, "white")
+    stockfish.release.set()
+    all_done(board)
+    assert saved_states(board) == dict.fromkeys("12345", "reviewed")
+    assert on_screen(board)["pgn"] == E
+
+
+def test_opening_another_game_before_the_first_is_ready_stops_nothing(board, stockfish):
+    stockfish.hold = True
+    upload(board, A, B, C)
+    assert stockfish.reached.wait(10)
+    open_game(board, D)
+    until(lambda: board.get("/api/history").json()["pending"] == 0)  # the rest don't wait for the first
+    stockfish.release.set()
+    until(lambda: saved_states(board) == dict.fromkeys("1234", "reviewed"))
+    assert on_screen(board)["pgn"] == D
+
+
+def test_a_bad_first_game_makes_way_for_the_next_good_one(board, stockfish):
+    upload(board, ODD, ODD.replace("Rival", "Other"), B, ODD.replace("Rival", "Third"), C)
+    all_done(board)
+    assert board.get("/api/analysis-status").json()["status"] == "ready"
+    assert on_screen(board)["pgn"].strip() == B
+    assert saved_states(board) == {"2": "reviewed", "3": "reviewed"}
+    assert stockfish.runs == 2
+
+
+def test_uploading_the_same_games_again_changes_nothing(board, stockfish, tmp_path):
+    upload(board, A, B, B, C)
+    all_done(board)
+    records = tmp_path / "history" / "games.jsonl"
+    before, runs = records.read_bytes(), stockfish.runs
+    assert before.count(b"\n") == runs == 3
+    assert upload(board, A, B, C)["status"] == "ready"
+    all_done(board)
+    for file in (tmp_path / "analysis-cache").glob("*.json"):  # as when it was dropped to save space
+        file.unlink()
+    upload(board, D, B, C)
+    all_done(board)
+    assert records.read_bytes().startswith(before) and records.read_bytes().count(b"\n") == 4
+    assert stockfish.runs == 4
+    assert saved_states(board) == dict.fromkeys("1234", "reviewed")
+
+
+def test_an_upload_retries_games_sync_has_given_up_on(board, stockfish, monkeypatch):
+    remote = SimpleNamespace(url="", pgn=A, to_dict=lambda: {"pgn": A})
+    monkeypatch.setattr(routes_history.lichess, "fetch_user_games", lambda *a, **k: [remote])
+    stockfish.broken = True
+    for _ in range(2):
+        board.post("/api/sync/lichess")
+        all_done(board)
+    stockfish.broken = False
+    assert board.post("/api/sync/lichess").json()["pending"] == 0
+    assert states(board) == {A: "failed"}
+    upload(board, B, A)
+    all_done(board)
+    assert saved_states(board) == {"1": "reviewed", "2": "reviewed"}
+
+
+@pytest.mark.parametrize("named", ["", "Me2"])
+def test_the_uploader_is_me_in_every_game_of_the_upload(board, tmp_path, named):
+    mine = [g.replace('"tester"', '"Someone"').replace('"Rival"', '"Me2"') for g in (A, B, C)]
+    mine[1] = mine[1].replace('"Someone"', '"Else"')
+    open_game(board, mine[2])  # looked at from the other side first: not known to be mine yet
+    upload(board, *mine, player="auto", username=named)
+    all_done(board)
+    games = board.get("/api/history").json()["games"]
+    assert [(g["is_me"], g["reviewed_side"], g["state"]) for g in games] == [(True, "black", "reviewed")] * 3
+    records = [json.loads(line) for line in (tmp_path / "history" / "games.jsonl").read_text().splitlines()]
+    assert [r["player_id"] for r in records[1:]] == ["tester"] * 3
+
+
+def test_an_upload_is_reviewed_with_history_off(board, stockfish, monkeypatch):
+    monkeypatch.setattr(config, "HISTORY_ENABLED", False)
+    upload(board, A, B)
+    all_done(board)
+    assert stockfish.runs == 2 and saved_states(board) == {}

@@ -163,12 +163,12 @@ def test_cache_hit_already_in_history_is_not_rerecorded(data_dir, monkeypatch):
     assert recorded == []
 
 
-def test_batch_where_every_game_fails_reports_an_error(data_dir, monkeypatch):
+def test_an_upload_where_every_game_fails_reports_an_error(data_dir, monkeypatch):
     def boom(*a, **k):
         raise ValueError("bad game")
 
     monkeypatch.setattr(game_analysis, "analyze_game", boom)
-    jobs.start_batch(["1. e4 *", "1. d4 *"], ["white", "white"])
+    jobs.start("1. e4 *", "white", rest=[("1. d4 *", "white")])
     deadline = time.monotonic() + 10
     while (st := jobs.status())["status"] == "pending":
         assert time.monotonic() < deadline
