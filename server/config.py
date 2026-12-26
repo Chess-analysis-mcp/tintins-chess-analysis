@@ -316,8 +316,7 @@ _compose_identity(
 
 # Game history (personalised coaching). Each analysed game is appended as one line to
 # <DATA_DIR>/history/games.jsonl, deduped by (game_id, reviewed_side). Identity aliases
-# (one person, several lichess/chess.com accounts) live in <DATA_DIR>/identities.json, and
-# a rebuildable per-player profile is cached in <DATA_DIR>/profiles/<player_id>.json.
+# (one person, several lichess/chess.com accounts) live in <DATA_DIR>/identities.json.
 # CHESS_DATA_DIR overrides the location; CHESS_HISTORY=0 disables recording entirely.
 # (_default_data_dir / _resolve_data_dir are defined near the top so Stockfish detection can
 # also see the managed-engine path under DATA_DIR.)
@@ -332,7 +331,7 @@ HISTORY_ENABLED: bool = os.environ.get("CHESS_HISTORY", "1") != "0"
 ANALYSIS_CACHE_ENABLED: bool = os.environ.get("CHESS_ANALYSIS_CACHE", "1") != "0"
 ANALYSIS_CACHE_MAX: int = int(os.environ.get("CHESS_ANALYSIS_CACHE_MAX", "1000"))
 
-# The engine-grounded templated coaching blurb (history.coach_summary) is always attached to a
+# The engine-grounded templated coaching blurb (summary.coach_summary) is always attached to a
 # session summary — it's free (no engine/Claude work). The richer, Claude-WRITTEN summary is
 # generated on demand via /api/coach (a button in the UI), so it only spends the user's Claude
 # subscription when asked. This flag controls whether the UI presses that button AUTOMATICALLY for
