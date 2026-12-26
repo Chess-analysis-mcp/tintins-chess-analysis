@@ -1,9 +1,9 @@
 """Puzzle storm - a timed "solve as many as you can" rush (P4).
 
 A single in-process run (like `puzzle_session`, a process singleton) with a countdown clock. It
-reuses the whole tactic-selection substrate (`puzzles.next_puzzle`) and the shared `puzzle_session`
-so the board renders storm puzzles the same way, but it is deliberately **unrated**: it never
-touches Glicko, only a personal `storm_high` / `storm_best_combo` in `state.json`.
+reuses the whole tactic-selection substrate (`puzzles.next_puzzle`) but it is deliberately **unrated**:
+it never touches Glicko, only a personal `storm_high` / `storm_best_combo` in `state.json`. The run keeps
+its own current puzzle, because the one in `puzzle_session` is resumed after a reload, and rated.
 
 Mechanics (Lichess-storm-inspired, tuned by the constants below):
   - A base clock (`config.PUZZLE_STORM_DURATION`, default 180s).
@@ -22,8 +22,8 @@ from typing import Optional
 
 from .. import config
 from . import puzzle_rating
-from . import puzzle_session
 from . import puzzles as puzzles_mod
+from .puzzle_session import PuzzleProgress
 
 # Scoring / clock tuning.
 _COMBO_BONUS_EVERY = 5       # a bonus every N consecutive solves
@@ -42,6 +42,7 @@ class StormRun:
         self.seed = int(seed)
         self.started_at = started_at
         self.deadline = started_at + duration
+        self.current: Optional[PuzzleProgress] = None  # the puzzle being solved
         self.score = 0            # puzzles solved
         self.combo = 0            # current consecutive solves
         self.best_combo = 0
@@ -102,7 +103,7 @@ def start(state: dict, *, now: Optional[float] = None) -> dict:
 
 
 def _serve(run: StormRun, *, now: float) -> Optional[dict]:
-    """Pick the next puzzle for the run, set the shared session, and return the solver's view."""
+    """Pick the next puzzle for the run, make it the current one, and return the solver's view."""
     puzzle = puzzles_mod.next_puzzle(
         run._target_rating(),
         exclude=run.run_seen,
@@ -111,7 +112,7 @@ def _serve(run: StormRun, *, now: float) -> Optional[dict]:
     if not puzzle:
         return None
     run.run_seen.add(puzzle["id"])
-    puzzle_session.set_current(puzzle)
+    run.current = PuzzleProgress(puzzle)
     return {
         "id": puzzle["id"],
         "fen": puzzle.get("solve_fen") or puzzle["fen"],
@@ -127,14 +128,10 @@ def next_puzzle(state: dict, *, now: Optional[float] = None) -> dict:
     run = _RUN
     if run is None:
         return {"ended": True, "active": False}
-    if run.remaining(t) <= 0:
+    puzzle = _serve(run, now=t) if run.remaining(t) > 0 else None
+    if puzzle is None:  # time is up, or (very unlikely) there are no more puzzles
         return _finish(run, state, now=t)
-    puzzle = _serve(run, now=t)
-    view = state_view(now=t)
-    view["puzzle"] = puzzle
-    if puzzle is None:  # exhausted the pool (very unlikely) - end gracefully
-        return _finish(run, state, now=t)
-    return view
+    return {**state_view(now=t), "puzzle": puzzle}
 
 
 def submit_move(state: dict, uci: str, *, now: Optional[float] = None) -> dict:
@@ -151,7 +148,7 @@ def submit_move(state: dict, uci: str, *, now: Optional[float] = None) -> dict:
     if run.remaining(t) <= 0:
         return _finish(run, state, now=t)
 
-    prog = puzzle_session.get_current()
+    prog = run.current
     if prog is None:
         return {"error": "No active puzzle."}
 
@@ -220,7 +217,6 @@ def _finish(run: StormRun, state: dict, *, now: float, extra: Optional[dict] = N
     """End the run, persist the highscore + best combo, and return the final scoreboard."""
     run.ended = True
     run.deadline = min(run.deadline, now)
-    puzzle_session.clear_current()
     new_high = run.score > int(state.get("storm_high", 0) or 0)
     if new_high:
         state["storm_high"] = run.score

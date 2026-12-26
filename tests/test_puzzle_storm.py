@@ -27,8 +27,8 @@ def _tmp_state(tmp_path, monkeypatch):
 
 
 def _solve_current(state, *, now):
-    """Play the full solution for the puzzle currently in the session; return the final move dict."""
-    prog = puzzle_session.get_current()
+    """Play the full solution for the puzzle currently in the run; return the final move dict."""
+    prog = puzzle_storm.get_run().current
     moves = puzzles_mod.get_puzzle(prog.id)["moves"]
     last = None
     for i in range(1, len(moves), 2):
@@ -44,8 +44,8 @@ def test_start_serves_a_puzzle_and_starts_the_clock():
     assert view["active"] is True and view["ended"] is False
     assert view["score"] == 0 and view["remaining"] == 180
     assert view["puzzle"]["id"] and view["puzzle"]["side_to_move"] in ("white", "black")
-    # The shared session now holds the storm puzzle (board parity).
-    assert puzzle_session.get_current().id == view["puzzle"]["id"]
+    # It isn't the trainer's puzzle: there it could be resumed as a rated one.
+    assert puzzle_session.get_current() is None
 
 
 def test_solving_scores_and_leaves_glicko_untouched():

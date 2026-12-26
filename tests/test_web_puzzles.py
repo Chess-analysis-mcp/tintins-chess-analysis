@@ -5,6 +5,7 @@ FastAPI. State is redirected to a tmp DATA_DIR so the suite never touches the us
 """
 from __future__ import annotations
 
+import chess
 import pytest
 from fastapi.testclient import TestClient
 
@@ -159,6 +160,40 @@ def test_storm_end_persists_and_clears(client):
     client.post("/api/puzzle/storm/start")
     assert client.post("/api/puzzle/storm/end").json()["ended"] is True
     assert client.get("/api/puzzle/storm/state").json()["active"] is False
+
+
+def test_storm_leaves_the_trainers_puzzle_alone(client, monkeypatch):
+    """Neither a reload nor a late Storm request may put a Storm puzzle in the rated trainer."""
+    monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE", False)
+    puzzle = client.get("/api/puzzle/next").json()
+
+    def still_there():
+        current = client.get("/api/puzzle/current").json()
+        return current["active"] and current["id"] == puzzle["id"] and not current["finished"]
+
+    client.post("/api/puzzle/storm/start")
+    assert still_there()
+    client.post("/api/puzzle/storm/move", json={"uci": "a1a1"})
+    client.get("/api/puzzle/storm/next")
+    assert still_there()
+    client.post("/api/puzzle/storm/end")
+    assert still_there()
+    move = puzzles_mod.get_puzzle(puzzle["id"])["moves"][1]
+    assert client.post("/api/puzzle/move", json={"id": puzzle["id"], "uci": move}).json()["correct"] is True
+
+
+def test_explaining_a_storm_puzzle_ignores_the_trainers_attempt_at_it(client, monkeypatch):
+    from server import ai_coach
+
+    monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE", False)
+    puzzle = client.get("/api/puzzle/next").json()
+    answer = puzzles_mod.get_puzzle(puzzle["id"])["moves"][1]
+    wrong = next(m.uci() for m in chess.Board(puzzle["solve_fen"]).legal_moves if m.uci() != answer)
+    client.post("/api/puzzle/move", json={"id": puzzle["id"], "uci": wrong})
+    asked = []
+    monkeypatch.setattr(ai_coach, "explain_puzzle", lambda *a, **kw: asked.append(kw) or {"answer": ""})
+    client.post("/api/puzzle/explain", json={"id": puzzle["id"], "outcome": "failed", "your_move": "h7h6"})
+    assert asked == [{"your_move": "h7h6", "tried": None}]
 
 
 def test_storm_review_logs_a_missed_puzzle(client):

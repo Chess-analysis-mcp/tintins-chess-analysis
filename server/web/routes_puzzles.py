@@ -297,7 +297,8 @@ def puzzle_explain(body: ExplainBody) -> JSONResponse:
     puzzle = prog.puzzle if in_session else puzzles_mod.get_puzzle(body.id)
     if not puzzle:
         return JSONResponse({"error": "Unknown puzzle."}, status_code=404)
-    tried = prog.tried if in_session else None
+    # A Storm puzzle comes with the move that was played. The trainer may have the same puzzle.
+    tried = prog.tried if in_session and not body.your_move else None
     try:
         result = ai_coach.explain_puzzle(
             puzzle, body.outcome, your_move=body.your_move, tried=tried
@@ -311,7 +312,7 @@ def puzzle_explain(body: ExplainBody) -> JSONResponse:
 
 
 # --- Puzzle storm (timed rush, P4) --------------------------------------------------------------
-# Unrated: reuses the tactic selection + shared session but never touches Glicko. All best-effort.
+# Unrated: reuses the tactic selection but never touches Glicko. All best-effort.
 
 
 @router.post("/puzzle/storm/start")
