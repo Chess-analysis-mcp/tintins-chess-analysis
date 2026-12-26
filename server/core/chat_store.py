@@ -13,7 +13,7 @@ from __future__ import annotations
 import threading
 from typing import Optional
 
-from server.core import analysis_cache
+from server.core import analysis_cache, game_info
 from server.core.session import ReviewSession
 
 # {(game_id, side): {"messages": [{"role": "user"|"bot", "text": str}], "session_id": str|None}}
@@ -29,8 +29,7 @@ def game_key(sess: ReviewSession) -> Optional[tuple[str, str]]:
     ucis = analysis_cache._sess_ucis(sess)
     if not ucis:
         return None
-    from .library import key
-    return (key(sess.pgn), sess.player)
+    return (game_info.key(sess.pgn), sess.player)
 
 
 def get(sess: ReviewSession) -> dict:

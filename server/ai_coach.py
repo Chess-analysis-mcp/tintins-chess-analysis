@@ -15,6 +15,7 @@ from server.core import codex_cli
 from server.core import history
 from server.core import lines
 from server.core import local_llm
+from server.core import motifs
 from server.core import puzzles
 from server.core import session as session_mod
 from server.core.evaluation import time_control_clock
@@ -740,7 +741,7 @@ def _strengths(sess) -> list[str]:
         )
 
     # Clean endgame: once the game simplified into an endgame you made no mistakes or blunders.
-    endgame = [m for m in moves if history._phase(m.fen_before, m.move_number) == "endgame"]
+    endgame = [m for m in moves if motifs.game_phase(m.fen_before, m.move_number) == "endgame"]
     if len(endgame) >= 4 and not any(m.classification in _SERIOUS_CLASS for m in endgame):
         out.append("Clean endgame: once the game reached an endgame you made no mistakes or blunders.")
 
@@ -759,7 +760,7 @@ def _sac_detail(m) -> dict | None:
     """If the player's move `m` is a *sound material sacrifice*, describe it; else None.
 
     A sacrifice = after the move one of your own pieces (a minor or more) is left en prise such that
-    the opponent can win material on the exchange (history._is_hanging, a static SEE-lite), yet the
+    the opponent can win material on the exchange (motifs.is_hanging, a static SEE-lite), yet the
     move is sound (the caller only passes 'best'/'good' moves the engine approves). The #3 quiet
     filter lives in `invested = sacrificed - captured`: a plain recapture or equal trade nets ~0 and
     is rejected, so only moves that genuinely give up material (a quiet piece offer, or a capture that
@@ -778,12 +779,12 @@ def _sac_detail(m) -> dict | None:
         if before.is_en_passant(move):
             captured = 1
         else:
-            captured = history._val(before.piece_at(move.to_square))
+            captured = motifs.piece_value(before.piece_at(move.to_square))
     # Most valuable own piece left hanging after the move.
     sacrificed = 0
     for sq, piece in after.piece_map().items():
-        if piece.color == player_color and history._is_hanging(after, sq):
-            sacrificed = max(sacrificed, history._val(piece))
+        if piece.color == player_color and motifs.is_hanging(after, sq):
+            sacrificed = max(sacrificed, motifs.piece_value(piece))
     if sacrificed < 3:  # only a minor piece or more counts as a standout sacrifice
         return None
     invested = sacrificed - captured

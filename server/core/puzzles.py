@@ -26,7 +26,7 @@ from typing import Iterable, Optional
 import chess
 
 from .. import config
-from . import puzzle_shards
+from . import history, puzzle_shards
 
 _BASELINE = Path(__file__).resolve().parent.parent / "data" / "puzzles" / "baseline.jsonl.gz"
 
@@ -38,7 +38,7 @@ _MIN_POOL = 12
 _MIN_HISTORY_GAMES = 5  # analysed games before game-motif weaknesses drive selection
 _MIN_PUZZLE_ATTEMPTS = 10  # total puzzle attempts before in-app theme stats drive selection
 
-# Map a game-history motif (history.tag_motifs) onto a puzzle theme tag, so "train my weaknesses"
+# Map a game-history motif (motifs.tag_motifs) onto a puzzle theme tag, so "train my weaknesses"
 # can bias selection toward the tactics the player actually misses in real games. None = no clean
 # puzzle-theme equivalent (e.g. a pawn grab isn't a curated tactic motif).
 # Lichess tags every puzzle with THEME tags, but many are metadata, not trainable skills: the
@@ -181,7 +181,6 @@ def weakness_themes(state: dict) -> list[str]:
     # (a) game-history motifs -> themes. Only once we've analysed enough games that the recurring
     # motifs mean something (not just whatever the single most-recent game happened to contain).
     try:
-        from . import history
         profile = history.get_my_profile() or {}
         recent = profile.get("recent") or {}
         if int(recent.get("games", 0) or 0) >= _MIN_HISTORY_GAMES:

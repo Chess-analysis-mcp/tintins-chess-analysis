@@ -27,7 +27,9 @@ from typing import Optional
 import chess.pgn
 
 from server import config
-from server.core.game_analysis import resolve_player
+from server.core.game_analysis import rescore
+from server.core.identity import resolve_player
+from server.core.move_coach import annotate
 from server.core.session import ReviewSession
 
 # Bump when the on-disk payload shape (or ReviewSession schema) changes incompatibly, so stale
@@ -172,9 +174,7 @@ def load(pgn: str, player: str = "auto", *, saved: bool = False) -> Optional[Rev
         if sess.pgn.strip() != pgn.strip() or sess.is_trial:
             return None
         sess._signature = payload.get("signature")
-        from .move_coach import annotate
         if old:
-            from .game_analysis import rescore
             rescore(sess)
             annotate(sess, verify=False)
             store(sess)

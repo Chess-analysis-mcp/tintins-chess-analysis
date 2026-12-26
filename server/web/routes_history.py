@@ -17,8 +17,7 @@ from pydantic import BaseModel
 
 from server import config
 from server.core import chesscom
-from server.core import game_analysis
-from server.core import history, library
+from server.core import history, identity, library
 from server.core import lichess
 from server.core import multipgn
 from server.web import jobs
@@ -55,7 +54,7 @@ def _side_for(headers: dict, self_handle: str | None, player: str) -> str:
             return "black"
     if (player or "").lower() in ("white", "black"):
         return player.lower()
-    return game_analysis.resolve_player(headers, "auto")
+    return identity.resolve_player(headers, "auto")
 
 
 @router.get("/history")
@@ -66,7 +65,7 @@ def get_history() -> dict:
     for row in rows:
         if row["state"] != "reviewed" and row["library_id"] in active:
             row["state"] = "queued"
-    return {"player_id": history.my_player_id(), "games": rows, "pending": len(active)}
+    return {"player_id": identity.my_player_id(), "games": rows, "pending": len(active)}
 
 
 @router.get("/insights")
@@ -163,12 +162,12 @@ def post_analyze_batch(body: AnalyzeBatchBody) -> JSONResponse:
 
     prefer = [config.USERNAME] + [a for _, a in config.USERNAME_ALIASES]
     self_handle = (body.username or "").strip() or multipgn.detect_self_handle(games, prefer=prefer)
-    platform = history._platform_from_headers(multipgn.headers_of(games[0]))
+    platform = identity.platform_of(multipgn.headers_of(games[0]))
     sides = [_side_for(multipgn.headers_of(g), self_handle, body.player) for g in games]
 
     if self_handle and config.HISTORY_ENABLED:
         try:
-            history.ensure_self_alias(self_handle, platform)  # before any of the games is recorded
+            identity.ensure_self_alias(self_handle, platform)  # before any of the games is recorded
         except Exception:  # noqa: BLE001 - a full disk must not stop the upload
             pass
     library.save([(pgn, "", side) for pgn, side in zip(games, sides)], "pgn")

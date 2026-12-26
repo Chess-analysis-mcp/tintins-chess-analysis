@@ -195,7 +195,7 @@ def next_mistake_puzzle(state: dict, data_dir: Optional[str] = None) -> Optional
     swings = sorted(c["win_drop"] for c in candidates)
     target = _percentile(swings, _target_percentile(skill))
 
-    # Each `_is_recurring` check rebuilds the profile from the whole history, so ask once per
+    # Each `is_recurring` check rebuilds the profile from the whole history, so ask once per
     # distinct motif (a handful) rather than once per candidate (hundreds).
     recurring_by_motif: dict[str, bool] = {}
 
@@ -223,7 +223,7 @@ def _recurring(
     try:
         for mo in motifs or []:
             if mo not in memo:
-                memo[mo] = history._is_recurring(mo, data_dir)
+                memo[mo] = history.is_recurring(mo, data_dir)
             if memo[mo]:
                 return True
         return False

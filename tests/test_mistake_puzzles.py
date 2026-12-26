@@ -8,14 +8,15 @@ import json
 import chess
 import pytest
 
+from server.core import identity
 from server.core import puzzle_mistakes as pm
 
 FEN = "8/8/8/8/8/8/8/8 w - - 0 1"
 
 # The real identity helpers, captured before the autouse stub replaces them, for the tests that
 # exercise actual "whose games count" resolution against a temp history file.
-_REAL_MY_PLAYER_ID = pm.history.my_player_id
-_REAL_IDENTITY_CONFIGURED = pm.history.identity_configured
+_REAL_MY_PLAYER_ID = identity.my_player_id
+_REAL_IDENTITY_CONFIGURED = identity.identity_configured
 
 
 def _m(ply, uci, win_drop, best_uci=None, cls="mistake", color="white", motifs=None):
@@ -35,9 +36,9 @@ def _rec(game_id, side, mistakes, thresholds=(5, 10, 15)):
 
 @pytest.fixture(autouse=True)
 def _stub_identity(monkeypatch):
-    monkeypatch.setattr(pm.history, "my_player_id", lambda *a, **k: "me")
-    monkeypatch.setattr(pm.history, "_is_recurring", lambda *a, **k: False)
-    monkeypatch.setattr(pm.history, "identity_configured", lambda *a, **k: False)
+    monkeypatch.setattr(identity, "my_player_id", lambda *a, **k: "me")
+    monkeypatch.setattr(pm.history, "is_recurring", lambda *a, **k: False)
+    monkeypatch.setattr(identity, "identity_configured", lambda *a, **k: False)
 
 
 # --- skill-relative ordering --------------------------------------------------------------------
@@ -69,7 +70,7 @@ def test_recurring_motif_breaks_ties(monkeypatch):
         _m(5, "b2b3", 20, motifs=["pawn_grab"]),
     ])]
     monkeypatch.setattr(pm.history, "load_records", lambda **k: recs)
-    monkeypatch.setattr(pm.history, "_is_recurring", lambda mo, dd: mo == "missed_fork")
+    monkeypatch.setattr(pm.history, "is_recurring", lambda mo, dd: mo == "missed_fork")
     chosen = pm.next_mistake_puzzle({"rating": 1500})
     assert chosen["ply"] == 3  # equal swings -> the recurring-motif position wins
 
@@ -247,8 +248,8 @@ def _write_history(tmp_path, recs):
 def test_no_identity_configured_uses_all_history(monkeypatch, tmp_path):
     # No username set -> my_player_id() is "me" and nothing is stored under "me". The records keyed
     # by the raw handle must still become puzzles, not an empty "From your games".
-    monkeypatch.setattr(pm.history, "my_player_id", _REAL_MY_PLAYER_ID)
-    monkeypatch.setattr(pm.history, "identity_configured", _REAL_IDENTITY_CONFIGURED)
+    monkeypatch.setattr(identity, "my_player_id", _REAL_MY_PLAYER_ID)
+    monkeypatch.setattr(identity, "identity_configured", _REAL_IDENTITY_CONFIGURED)
     monkeypatch.setattr(pm.history.config, "USERNAME", "")
     monkeypatch.setattr(pm.history.config, "USERNAME_ALIASES", [])
     _write_history(tmp_path, [{**_rec("g1", "white", [_m(3, "a2a3", 30)]),
@@ -261,8 +262,8 @@ def test_no_identity_configured_uses_all_history(monkeypatch, tmp_path):
 def test_identity_configured_filters_to_my_handles(monkeypatch, tmp_path):
     # With a handle set, only games that resolve to the user count, including ones stored under the
     # raw handle before it was configured; an opponent-side review is excluded.
-    monkeypatch.setattr(pm.history, "my_player_id", _REAL_MY_PLAYER_ID)
-    monkeypatch.setattr(pm.history, "identity_configured", _REAL_IDENTITY_CONFIGURED)
+    monkeypatch.setattr(identity, "my_player_id", _REAL_MY_PLAYER_ID)
+    monkeypatch.setattr(identity, "identity_configured", _REAL_IDENTITY_CONFIGURED)
     monkeypatch.setattr(pm.history.config, "USERNAME", "DJH_24")
     monkeypatch.setattr(pm.history.config, "USERNAME_ALIASES", [])
     _write_history(tmp_path, [

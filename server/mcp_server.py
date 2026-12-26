@@ -20,6 +20,7 @@ from server import ai_coach
 from server import config
 from server.core import engine
 from server.core import history
+from server.core import identity
 from server.core import lichess
 from server.core import lifecycle
 from server.core import lines
@@ -27,6 +28,7 @@ from server.core import puzzle_flow
 from server.core import puzzle_session
 from server.core import session as session_mod
 from server.core import settings
+from server.core.summary import summarize_session
 from server.web import jobs
 from server.web import runner as web_runner
 
@@ -70,7 +72,7 @@ def analyze_game(
     lifecycle.touch()
     sess = jobs.review_now(pgn, player, elo=elo, sensitivity=sensitivity, fresh=fresh)
 
-    summary = session_mod.summarize_session(sess)
+    summary = summarize_session(sess)
     board_url = config.board_url()
     summary["board_url"] = board_url
     lan_url = config.lan_board_url()
@@ -79,7 +81,7 @@ def analyze_game(
     # Auto-open the board so a first-time user never depends on the URL being printed.
     web_runner.open_board_once()
     if config.HISTORY_ENABLED:
-        summary["player_id"] = history.resolve_identity(sess.headers, sess.player)[0]
+        summary["player_id"] = identity.resolve_identity(sess.headers, sess.player)[0]
     if sess.review_elo is not None:
         t = sess.thresholds or []
         sens = (

@@ -6,8 +6,9 @@ from unittest.mock import Mock
 import pytest
 
 from server import config
-from server.core import analysis_cache, evaluation, game_analysis, history
-from server.core.session import ReviewSession, summarize_session
+from server.core import analysis_cache, evaluation, game_analysis, history, identity
+from server.core.session import ReviewSession
+from server.core.summary import summarize_session
 from server.web import routes_history
 
 
@@ -73,7 +74,7 @@ def test_history_played_order_ignores_import_order(monkeypatch):
     records = [row("08:00:00", "2026-05-01"), row("17:20:00", "2026-04-02", True),
                row("11:00:00", "2026-04-04"), {"date": "2026-02-28", "white": "older"}]
     monkeypatch.setattr(history, "load_records", lambda **kw: records)
-    monkeypatch.setattr(history, "_me_matcher", lambda _: (None, lambda r: True))
+    monkeypatch.setattr(identity, "me_matcher", lambda _: (None, lambda r: True))
     assert [r["white"] for r in history.history_rows()] == ["17:20:00", "11:00:00", "08:00:00", "older"]
 
 

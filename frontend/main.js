@@ -2298,7 +2298,7 @@ function setGameMeta(white, black, url, tail) {
   if (tail) gm.appendChild(document.createTextNode(tail));
 }
 
-// The original game's URL from PGN Site/Link headers (mirrors history.game_url_from_headers).
+// The original game's URL from PGN Site/Link headers (mirrors game_info.game_url_from_headers).
 function gameUrlFromHeaders(h) {
   for (const k of ["Site", "Link"]) {
     const v = (h && h[k] != null ? String(h[k]) : "").trim();

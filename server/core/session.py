@@ -9,9 +9,8 @@ from typing import Optional
 
 from pydantic import BaseModel, Field, PrivateAttr
 
-from server import config
-from server.core import openings
-from server.core.evaluation import Classification, aggregate_accuracy
+from server.core import identity, openings
+from server.core.evaluation import Classification
 
 
 class MoveReview(BaseModel):
@@ -124,88 +123,12 @@ def resolve_opening(sess: ReviewSession) -> str:
 def user_side(sess: ReviewSession) -> Optional[str]:
     """Which colour the user played, from their saved handles. None if they aren't in this game."""
     try:
-        from server.core import history
-
-        is_me = history._me_matcher()[0]
-        platform = history._platform_from_headers(sess.headers)
+        is_me = identity.me_matcher()[0]
+        platform = identity.platform_of(sess.headers)
         sides = [s for s in ("white", "black") if is_me(sess.headers.get(s.capitalize(), ""), platform)]
     except Exception:  # identity lookup must never break a review
         return None
     return sess.player if sess.player in sides else (sides[0] if sides else None)
-
-
-def summarize_session(sess: ReviewSession) -> dict:
-    """Compact, JSON-friendly summary of a session.
-
-    Shared by the MCP `analyze_game` tool and the web `GET /api/session` route so both
-    surfaces present an identical mistake list.
-    """
-    phases = {}
-    for phase in ("opening", "middlegame", "endgame"):
-        scores = {}
-        for color in ("white", "black"):
-            values = [node["accuracy"] for node in sess.timeline if node.get("phase") == phase
-                      and node.get("color") == color and node.get("accuracy") is not None]
-            if values:
-                scores[color] = round(aggregate_accuracy(values), 1)
-        if scores:
-            phases[phase] = scores
-    mistakes = [
-        {
-            "index": i,
-            "ply": m.ply,
-            "move_number": m.move_number,
-            "color": m.color,
-            "move_san": m.move_san,
-            "classification": m.classification,
-            "win_swing": m.win_swing,
-            "eval_before": round(m.eval_before / 100.0, 2),
-            "eval_after": round(m.eval_after / 100.0, 2),
-            "best_move_san": m.best_move_san,
-            "fen_before": m.fen_before,
-            "move_uci": m.move_uci,
-            "comment": m.comment,
-            "explanation": m.explanation,
-            "node_index": m.ply - 1,  # the timeline node whose outgoing move is this mistake
-        }
-        for i, m in enumerate(sess.mistakes)
-    ]
-    # Engine-free coaching blurb (history.coach_summary) — always computed (it's free). Lazy import
-    # avoids a circular dependency (history imports session); never allowed to break the summary.
-    coach = None
-    try:
-        from server.core import history
-
-        coach = history.coach_summary(sess)
-    except Exception:
-        coach = None
-    return {
-        "result": sess.result,
-        "player": sess.player,
-        "user_side": user_side(sess),
-        "white": sess.headers.get("White", "?"),
-        "black": sess.headers.get("Black", "?"),
-        "player_ratings": {"white": sess.headers.get("WhiteElo"), "black": sess.headers.get("BlackElo")},
-        "opening": resolve_opening(sess),
-        "speed": sess.speed,
-        "time_control": sess.headers.get("TimeControl") or None,
-        "accuracy_white": sess.accuracy_white,
-        "accuracy_black": sess.accuracy_black,
-        "performance": sess.performance if config.SHOW_GAME_RATING else {},
-        "phase_accuracy": phases,
-        "decisions": sess.decisions,
-        "engine_name": sess.engine_name,
-        "num_my_moves": len(sess.all_moves),
-        "num_mistakes": len(sess.mistakes),
-        "mistakes": mistakes,
-        "coach_summary": coach,
-        "current_index": sess.current_index,
-        "review_elo": sess.review_elo,
-        "elo_source": sess.elo_source,
-        "trial": sess.is_trial,
-        "thresholds": sess.thresholds,
-        "sweep_depth": sess.sweep_depth,
-    }
 
 
 def goto_core(index: int) -> dict:
