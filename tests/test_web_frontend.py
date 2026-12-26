@@ -11,7 +11,6 @@ from __future__ import annotations
 import os
 import re
 import tomllib
-from fnmatch import fnmatch
 from pathlib import Path
 
 import pytest
@@ -121,12 +120,8 @@ def test_installs_include_the_whole_frontend_folder():
     root = FRONTEND.parent
     wheel = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["hatch"]["build"]
     assert wheel["targets"]["wheel"]["force-include"]["frontend"] == "server/_frontend"
-    copy = re.search(r"rsync -a.*?REPO_IN_APP\"/", (root / "scripts" / "build_app.sh").read_text(encoding="utf-8"), re.S)[0]
-    left_out = re.findall(r"--exclude ['\"]([^'\"]+)['\"]", copy)
-    assert left_out
-    for name in FILES:
-        for pattern in left_out:
-            assert not any(fnmatch(part, pattern.rstrip("/")) for part in Path("frontend", name).parts), (name, pattern)
+    build = (root / "scripts" / "build_app.sh").read_text(encoding="utf-8")
+    assert re.search(r"git ls-files -z --cached --others --exclude-standard -- (\S+ )*frontend ", build)
 
 
 def test_js_served_with_javascript_mime_even_if_registry_says_text_plain(monkeypatch):
