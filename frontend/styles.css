@@ -120,7 +120,6 @@ header h1 { font-size: 23px; font-weight: 700; margin: 0; }
   background: #3a2f12;            /* amber: optional dep (claude CLI) missing */
   border-bottom: 1px solid #000;
 }
-.setup-banner[hidden] { display: none; }
 .setup-banner.err { background: #3a1d1d; color: #f3c9c9; } /* red: a blocker (Stockfish) / major update */
 .setup-banner.update { background: #12283a; color: #cfe3f3; } /* info-blue: update available (minor/patch) */
 .setup-banner.update a { color: #8fc4ff; }
@@ -204,11 +203,6 @@ main {
 .board-col > * { flex-shrink: 0; }
 
 .board-wrap { display: flex; gap: 8px; }
-
-.cg-wrap {
-  width: var(--board-size);
-  height: var(--board-size);
-}
 
 /* iPad-split-view-style drag handle that sits in the gap between the board column and the
    analysis column. position:fixed (so it stays beside the pinned board while you scroll) with a
@@ -294,16 +288,6 @@ main {
 #evalbar-mate.show { display: block; }
 #evalbar-mate.bottom { bottom: 0; }
 #evalbar-mate.top { top: 0; }
-
-/* --- win graph --- */
-#graph-wrap {
-  position: relative;
-  width: var(--col-width);
-  height: 90px;
-  background: #14130f;
-  border-radius: 5px;
-  overflow: hidden;
-}
 #graph { width: 100%; height: 100%; display: block; cursor: pointer; }
 
 /* progress bar shown over the (still empty) win graph while the engine sweep runs */
@@ -318,7 +302,6 @@ main {
   padding: 0 16px;
   background: rgba(20, 19, 15, 0.82);
 }
-#analysis-progress[hidden] { display: none; }
 #analysis-progress-label {
   color: #d8d4c8;
   font-size: 13px;
@@ -361,17 +344,6 @@ main {
   padding: 8px 10px;
   border-radius: 4px;
 }
-.status.away button {
-  margin-left: 8px;
-  background: var(--inaccuracy);
-  color: #161512;
-  border: none;
-  border-radius: 4px;
-  padding: 2px 8px;
-  cursor: pointer;
-  font-size: 12px;
-  font-weight: 600;
-}
 
 .comment {
   max-width: var(--col-width);
@@ -384,7 +356,6 @@ main {
   padding: 9px 11px;
   margin-bottom: 12px;
 }
-.comment:empty { display: none; }
 
 .verdict {
   background: var(--panel);
@@ -395,8 +366,6 @@ main {
   font-size: 14px;
   max-width: var(--col-width);
 }
-/* De-emphasised at the bottom of the analysis column: no empty panel when there's no verdict. */
-.verdict:empty { display: none; }
 .verdict .tag,
 .status .tag {
   display: inline-block;
@@ -427,7 +396,6 @@ main {
   font-weight: 600;
   cursor: pointer;
 }
-.coach-ai-btn:hover { background: #3b3858; border-color: #5b57c4; }
 .coach-ai {
   background: linear-gradient(180deg, #2b2a3a 0%, var(--panel) 100%);
   border: 1px solid #3a3850;
@@ -438,7 +406,6 @@ main {
   color: var(--text);
 }
 .coach-ai.pending { color: var(--muted); font-style: italic; }
-.coach-ai.err { border-color: var(--blunder); color: #f3c9c9; }
 /* rendered markdown inside the summary (bold / italics / lists / paragraphs) */
 .coach-ai p { margin: 0 0 8px; }
 .coach-ai p:last-child { margin-bottom: 0; }
@@ -508,7 +475,6 @@ main {
   cursor: pointer;
 }
 .coach-toggle:hover { color: var(--text); }
-.coach-toggle[hidden] { display: none; }
 
 /* --- move list (clickable notation) ------------------------------------- */
 .movelist-panel { margin-bottom: 18px; }
@@ -557,8 +523,6 @@ main {
   white-space: nowrap;
 }
 .movelist .ply.empty { cursor: default; }
-.movelist .ply:not(.empty):hover { background: var(--panel2); }
-.movelist .ply.active { background: var(--accent); color: #fff; font-weight: 600; }
 
 .mistakes { list-style: none; margin: 0 0 24px; padding: 0; }
 .mistakes li {
@@ -583,10 +547,7 @@ main {
 .dot.blunder { background: var(--blunder); }
 /* small chess-piece glyph next to each mistake */
 .piece-glyph { font-size: 15px; line-height: 1; color: #d9c8a0; }
-
-.chat-panel { border-top: 1px solid #000; padding-top: 12px; }
 .chat-panel h2 { color: var(--text); }
-.chat-hint { margin: 0 0 6px; }
 
 .chat-messages {
   display: flex;
@@ -682,9 +643,6 @@ main {
   font-size: 13px;
 }
 .hist-toggle:hover { background: var(--panel2); }
-
-.history-col { flex: 0 0 auto; width: 280px; }
-body.history-hidden .history-col { display: none; }
 /* Highlight the whole Games panel while a .pgn file is dragged over it (drop to analyze). */
 .history-col.drag-over {
   outline: 2px dashed var(--accent);
@@ -707,16 +665,9 @@ body.history-hidden .history-col { display: none; }
   flex: 1; background: var(--panel); color: var(--muted); border: none;
   padding: 6px 10px; cursor: pointer; font-size: 13px;
 }
-.seg button + button { border-left: 1px solid #000; }
-.seg button.active { background: var(--accent); color: #fff; }
-.seg button:not(.active):hover { background: var(--panel2); }
 
 .lichess-form { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
 .lichess-row { display: flex; gap: 6px; }
-.lichess-form input[type="text"] {
-  flex: 1; background: #1d1b16; border: 1px solid #4a4636; border-radius: 6px;
-  color: var(--text); padding: 6px 9px; font-size: 13px;
-}
 .lichess-form input[type="text"]:focus { outline: none; border-color: var(--accent); }
 .lichess-form button {
   background: var(--panel2); color: var(--text); border: 1px solid #000;
@@ -757,7 +708,6 @@ body.history-hidden .history-col { display: none; }
   display: flex; align-items: center; justify-content: center;
   background: rgba(0, 0, 0, 0.6);
 }
-.firstrun-overlay[hidden] { display: none; }
 .firstrun-card {
   background: var(--panel); border: 1px solid #000; border-radius: 10px;
   padding: 24px 26px; width: min(380px, 90vw);
@@ -766,10 +716,6 @@ body.history-hidden .history-col { display: none; }
 }
 .firstrun-card h2 { margin: 0; font-size: 18px; }
 .firstrun-card p { margin: 0; font-size: 13px; }
-.firstrun-card input[type="text"] {
-  background: #1d1b16; border: 1px solid #4a4636; border-radius: 6px;
-  color: var(--text); padding: 9px 11px; font-size: 14px;
-}
 .firstrun-card input[type="text"]:focus { outline: none; border-color: var(--accent); }
 .firstrun-card button[type="submit"] {
   background: var(--accent); color: #fff; border: none; border-radius: 6px;
@@ -814,7 +760,6 @@ body.history-hidden .history-col { display: none; }
 }
 .set-field input:focus, .set-field select:focus { outline: none; border-color: var(--accent); }
 .set-hint { font-size: 11.5px; color: var(--muted); line-height: 1.4; }
-.set-hint.set-warn { color: var(--mistake); } /* a setup step still missing for an option that's on */
 p.set-hint { margin: 6px 0 0; }
 /* The longer explanations live in a collapsed "More info", so the panel stays short. */
 .set-more summary {
@@ -840,10 +785,8 @@ p.set-hint { margin: 6px 0 0; }
   font-size: 10.5px; font-weight: 700; color: #fff; background: var(--accent);
   border-radius: 999px; padding: 1px 7px; align-self: center;
 }
-.set-ai-on[hidden] { display: none; }
 .set-ai-body { display: flex; flex-direction: column; gap: 6px; padding: 0 10px 10px; }
 .set-ai-body .set-check-row { font-size: 13px; }
-.set-field[hidden] { display: none; } /* beat .set-field's display:flex when toggled off */
 .set-field input[type="range"] {
   padding: 0; border: none; background: none; accent-color: var(--accent); cursor: pointer;
 }
@@ -885,18 +828,9 @@ p.set-hint { margin: 6px 0 0; }
   background: var(--panel); border-radius: 5px; padding: 8px 10px; margin-bottom: 6px;
   cursor: pointer; font-size: 13px; border-left: 3px solid transparent;
 }
-.history li:hover { background: var(--panel2); }
 .history li.disabled { cursor: default; opacity: 0.5; }
-.history li.disabled:hover { background: var(--panel); }
-/* Games recorded under "you" — a subtle green-tinted tone vs. the neutral panel of other games. */
-.history li.mine { background: #232a1f; }
-.history li.mine:hover { background: #2d3527; }
-.history li.win { border-left-color: var(--accent); }
-.history li.loss { border-left-color: var(--blunder); }
-.history li.draw { border-left-color: var(--muted); }
 .history li .h-title { font-weight: 600; display: flex; justify-content: space-between; gap: 8px; }
 .history li .h-sub { color: var(--muted); font-size: 12px; margin-top: 3px; }
-.history li .h-blunders { color: var(--blunder); font-weight: 600; font-size: 12px; white-space: nowrap; }
 /* "Open this game on Lichess/Chess.com" ↗ link in the board header, right after the player names. */
 .meta-open {
   text-decoration: none; color: var(--muted); font-weight: 700; margin-left: 5px;
@@ -905,20 +839,8 @@ p.set-hint { margin: 6px 0 0; }
 .meta-open:hover { color: var(--accent); background: var(--panel2); }
 .history li.ph, .mistakes li.ph { background: none; color: var(--muted); font-style: italic; cursor: default; padding: 6px 0; }
 .mistakes li.ph:hover { background: none; }
-.history li.load-more {
-  text-align: center; color: var(--accent); font-weight: 600; background: none;
-  border: 1px dashed #3c4a26; padding: 7px 10px;
-}
-.history li.load-more:hover { background: var(--panel); }
-
-/* --- Insights panel (cross-game themes + stats over a chosen time period) ------------------ */
-.insights { margin-top: 14px; border-top: 1px solid #000; padding-top: 10px; }
 .insights-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
 .insights-head h2 { font-size: 15px; margin: 0; }
-.insights-head select {
-  background: var(--panel2); color: var(--text); border: 1px solid #000; border-radius: 5px;
-  font-size: 12.5px; padding: 3px 6px;
-}
 .insights-body { font-size: 13px; }
 .insights-body h3 {
   font-size: 12.5px; margin: 10px 0 4px; color: var(--muted);
@@ -954,33 +876,10 @@ p.set-hint { margin: 6px 0 0; }
     transform: translateX(0);
     transition: transform 0.22s ease;
   }
-  /* Override the global display:none so the panel can slide out of view (and back in). */
-  body.history-hidden .history-col {
-    display: block;
-    transform: translateX(100%);
-    box-shadow: none;
-  }
 }
 
 /* Very narrow: stack the board over the analysis column and stop pinning the board (a pinned
    board would eat most of the height on a tiny window). */
-@media (max-width: 640px) {
-  main { flex-direction: column; }
-  .board-col {
-    position: static;
-    max-height: none;
-    overflow: visible;
-    width: 100%;
-  }
-  .side-col { width: 100%; flex-basis: auto; }
-  /* Columns stack, so there's no left/right boundary to drag. */
-  .col-resizer { display: none; }
-}
-
-/* ===================== Puzzle mode ===================================================== */
-
-/* Header activity switch [ Analyze | Puzzles ]. */
-.mode-switch[hidden] { display: none; }
 .mode-switch {
   display: inline-flex;
   margin-right: 14px;
@@ -998,8 +897,6 @@ p.set-hint { margin: 6px 0 0; }
   cursor: pointer;
 }
 .mode-seg:hover { color: var(--text); }
-.mode-seg.active { background: var(--puzzle-accent); color: #fff; }
-.mode-seg#mode-analyze.active { background: var(--accent); }
 
 /* The board feedback overlay lives over the board (eval bar is hidden in puzzle mode, so the board
    sits at the wrap's left edge and the overlay aligns at left:0). pointer-events:none so it never
@@ -1089,7 +986,6 @@ body.puzzle-mode .side-col,
 body.puzzle-mode .history-col,
 body.puzzle-mode #game-meta,
 body.puzzle-mode #history-toggle { display: none !important; }
-body.puzzle-mode .puzzle-rail { display: flex; }
 /* The board/rail drag handle stays live in puzzle mode (same --board-size override). The eval bar
    it normally budgets for (--col-width = board + 28) is hidden here, so re-anchor the handle to the
    board's real right edge instead of 28px past it. */
@@ -1223,7 +1119,6 @@ body.puzzle-mode .board-col { overflow: visible; max-height: none; }
   font-size: 13px;
   cursor: pointer;
 }
-.pz-ghost:hover { color: var(--text); border-color: var(--muted); }
 
 .pz-result {
   background: var(--panel);
@@ -1234,7 +1129,6 @@ body.puzzle-mode .board-col { overflow: visible; max-height: none; }
   gap: 12px;
 }
 .pz-verdict { font-size: 19px; font-weight: 700; }
-.pz-verdict.ok { color: var(--accent); }
 .pz-verdict.part { color: var(--mistake); } /* orange: solved after a miss (still a win, not a failure) */
 .pz-verdict.bad { color: var(--blunder); }
 .pz-theme { color: var(--muted); font-size: 14px; }
@@ -1346,9 +1240,6 @@ body.puzzle-mode .board-col { overflow: visible; max-height: none; }
 /* Storm review: step-through-the-solution nav, sits directly below the board. Matches the puzzle
    rail's calm "ghost" button idiom so it reads as part of the app, not raw OS controls. */
 .pz-review-nav { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 10px; max-width: var(--col-width); }
-/* display:flex above would otherwise beat the UA [hidden] rule (like .puzzle-rail), so the
-   solution-step row must opt back in to the hidden attribute — it's only for puzzle review. */
-.pz-review-nav[hidden] { display: none; }
 .pz-review-nav button {
   display: inline-flex; align-items: center; justify-content: center;
   width: 46px; height: 34px; padding: 0;
@@ -1367,7 +1258,6 @@ body.puzzle-mode .board-col { overflow: visible; max-height: none; }
 .pz-controls { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .pz-weakness { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; cursor: pointer; }
 .pz-diff { display: inline-flex; gap: 8px; }
-.pz-ghost.active { color: var(--text); border-color: var(--puzzle-accent); }
 
 /* "From your game" badge (mistake puzzles): warm amber to read as personal, not curated. */
 .pz-source-badge {
@@ -1449,7 +1339,6 @@ body.puzzle-mode .board-col { overflow: visible; max-height: none; }
   line-height: 1.45;
   color: var(--text);
 }
-.phone-pop[hidden] { display: none; }
 .pp-title { font-weight: 700; font-size: 15px; margin-bottom: 8px; }
 .pp-row { display: flex; gap: 14px; align-items: center; }
 .pp-qr { flex: none; width: 136px; height: 136px; padding: 8px; background: #fff; border-radius: 6px; }

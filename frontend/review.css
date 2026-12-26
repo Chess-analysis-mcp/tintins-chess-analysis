@@ -440,9 +440,7 @@ body {
   input:not([type="checkbox"]):not([type="range"]), select, textarea { font-size:16px !important; }
   #board { border-radius:8px; }
   .cg-wrap coords { font-size:10px; }
-  .hdr-actions .lbl { display:none; }
   body.puzzle-mode #pz-solve { gap:9px; }
-  body.puzzle-mode .puzzle-rail { gap:9px; }
   body.puzzle-mode .pz-review-nav:has(button:disabled + #pz-review-label + button:disabled) { display:none; }
   .score-row button { min-height:32px; }
   body > header { display:flex; justify-content:space-between; gap:6px; }
