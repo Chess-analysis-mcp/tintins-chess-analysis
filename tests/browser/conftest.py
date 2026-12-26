@@ -94,6 +94,8 @@ def open_board(browser, outside, screen, tmp_path):
         return board
 
     yield open_
+    for board, _ in boards:  # a reply the test held back must not fail the next one
+        board.page.unroute_all(behavior="ignoreErrors")
     for context in contexts:
         context.close()
     for app in started:

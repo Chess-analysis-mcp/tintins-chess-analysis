@@ -33,7 +33,6 @@ async function ask(event) {
     question,
     fen: chat.fen,
     last_move: p.own ? p.played_uci : p.your_move, // the move in question, if there is one
-    puzzle: true,
     session_id: chat.session,
     use_profile: personalizeHistory,
   }).catch((error) => ({ error: "Request failed: " + error }));
