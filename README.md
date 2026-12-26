@@ -486,6 +486,14 @@ uv sync --locked --extra dev
 uv run --locked --extra dev pytest
 ```
 
+The tests in `tests/browser` drive the board in a real browser, on a desktop and a phone screen, and
+are skipped unless you add it (macOS and Linux, about ten minutes):
+
+```bash
+uv run --locked --extra dev --extra browser playwright install --only-shell chromium
+uv run --locked --extra dev --extra browser pytest tests/browser
+```
+
 The regular suite uses mocks. To include the historical sacrifice tests, set
 `CHESS_TEST_ENGINE` to an extracted Stockfish 19 executable before running pytest.
 These optional tests use no AI or account credentials.

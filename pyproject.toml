@@ -25,6 +25,8 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+# Real-browser tests (tests/browser). Also needs `playwright install chromium` once.
+browser = ["playwright>=1.49"]
 
 # Recommended setup for users is uv (see ./install.sh): `uv sync` builds the env and
 # downloads a compatible Python automatically; `uv run python -m server.mcp_server`
