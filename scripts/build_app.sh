@@ -214,7 +214,7 @@ progress 5 "Preparing setup…"
 cd "$REPO"
 export CHESS_DATA_DIR="$DATA_DIR"            # also where a downloaded Stockfish goes
 export UV_PROJECT_ENVIRONMENT="$ENV_DIR"     # the Python environment, NOT inside the bundle
-export PYTHONDONTWRITEBYTECODE=1             # no .pyc files in the read-only bundle
+export PYTHONPYCACHEPREFIX="$SUPPORT/pycache" # .pyc files: quicker starts, nothing in the bundle
 
 # 1) uv — manages Python + deps (self-contained; no pre-existing Python needed).
 ensure_uv || die "Could not install 'uv'. Check your internet connection and open the app again."
