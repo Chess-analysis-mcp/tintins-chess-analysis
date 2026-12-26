@@ -165,23 +165,49 @@ def test_updating_from_2_4_0_on_windows(tmp_path, autocrlf):
 
 
 @posix_only
-@pytest.mark.parametrize("brew, downloads", [("false", True), ("stockfish() { :; }", False)])
-def test_app_downloads_stockfish_when_homebrew_fails(tmp_path, brew, downloads):
-    text = (ROOT / "scripts/build_app.sh").read_text(encoding="utf-8")
-    step = re.search(r"(?s)\nif command -v stockfish .*?\nfi\n(?=\n)", text)[0]
-    script = f"""set -uo pipefail
-PATH=/nowhere; LOG=log; SF_MANAGED={tmp_path}/managed
+@pytest.mark.parametrize("found, brew, does", [
+    (True, "false", ["--find"]),
+    (False, "false", ["--find", "brew install stockfish", "download"]),
+    (False, ":", ["--find", "brew install stockfish", "download"]),  # which finds Homebrew's engine
+])
+def test_engine_step(found, brew, does):
+    """Shared by install.sh and the .app: reuse an engine, else Homebrew, else (or after) the downloader."""
+    script = f"""set -e
+uname() {{ echo Darwin; }}
 sysctl() {{ :; }}
-brew() {{ {brew}; }}
-die() {{ echo "died: $1"; exit 1; }}
-download_stockfish() {{ echo downloaded; }}
-{step}
-echo "engine=${{STOCKFISH_PATH:-from Homebrew}}"
-"""
-    out = subprocess.run(["/bin/bash", "-c", script], capture_output=True, text=True, env={}).stdout
-    assert "died" not in out
-    assert ("downloaded" in out) == downloads
-    assert out.endswith(f"engine={tmp_path}/managed\n" if downloads else "engine=from Homebrew\n")
+brew() {{ echo "brew $*"; {brew}; }}
+python() {{ echo "${{2:-download}}"; [ "${{2:-}}" != --find ] || {str(found).lower()}; }}
+. scripts/setup_steps.sh
+ensure_stockfish python || exit 1"""
+    done = subprocess.run(["/bin/bash", "-c", script], cwd=ROOT, env={}, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    assert [line for line in done.stdout.splitlines() if not line.startswith("Installing")] == does
+
+
+@posix_only
+@pytest.mark.parametrize("already_there", [False, True])
+def test_a_failed_setup_leaves_no_half_built_environment(tmp_path, already_there):
+    """The .command skips the installer once .venv exists, so a new one must go if `uv sync` fails."""
+    (tmp_path / "scripts").mkdir()
+    for name in ("install.sh", "scripts/setup_steps.sh"):
+        shutil.copy(ROOT / name, tmp_path / name)
+    uv = tmp_path / "bin/uv"
+    uv.parent.mkdir()
+    uv.write_text('#!/bin/sh\n[ "$1" = sync ] || exit 0\nmkdir -p .venv\nexit 1\n')
+    uv.chmod(0o755)
+    if already_there:
+        (tmp_path / ".venv").mkdir()
+    done = subprocess.run(["/bin/bash", "install.sh"], cwd=tmp_path, capture_output=True, text=True,
+                          env={"PATH": f"{uv.parent}:/usr/bin:/bin:/usr/sbin", "CHESS_NONINTERACTIVE": "1"})
+    assert done.returncode == 1 and "Couldn't set up the Python environment" in done.stdout
+    assert (tmp_path / ".venv").exists() == already_there
+
+
+@posix_only
+def test_missing_curl_is_explained(tmp_path):
+    script = ". scripts/setup_steps.sh; PATH=/nowhere; ensure_uv"
+    done = subprocess.run(["/bin/bash", "-c", script], cwd=ROOT, env={}, capture_output=True, text=True)
+    assert done.returncode == 1 and "Install curl" in done.stderr
 
 
 @pytest.mark.parametrize("newline, resumes_at", [(b"\n", OLD_LF), (b"\r\n", OLD_CRLF)])

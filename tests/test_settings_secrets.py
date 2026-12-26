@@ -124,6 +124,24 @@ def test_settings_file_is_owner_only(app_env):
         assert mode & (stat.S_IRGRP | stat.S_IROTH) == 0, oct(mode)
 
 
+@pytest.mark.skipif(os.name != "posix", reason="Windows has no such permissions")
+@pytest.mark.parametrize("already_there", [False, True])
+def test_settings_file_is_owner_only_before_anything_is_written(already_there, app_env, monkeypatch):
+    path = app_env / "settings.json"
+    if already_there:
+        path.write_text("{}")
+        path.chmod(0o644)
+    seen = []
+    real_open, real_dump = os.open, json.dump
+    monkeypatch.setattr(settings_mod.os, "open", lambda *args: (
+        real_open(*args), seen.append(("created", stat.S_IMODE(path.stat().st_mode))))[0])
+    monkeypatch.setattr(settings_mod.json, "dump", lambda *args, **kw: (
+        seen.append(("written", stat.S_IMODE(path.stat().st_mode))), real_dump(*args, **kw)))
+    settings_mod.save(_SECRETS, str(app_env))
+    assert dict(seen) == {"created": 0o644 if already_there else 0o600, "written": 0o600}
+    assert settings_mod.load(str(app_env)) == _SECRETS
+
+
 def test_redact_only_touches_non_empty_values():
     values = {"lichess_token": "", "anthropic_api_key": "sk-ant-x", "username": "tintin"}
     hidden = settings_mod.redact(values)

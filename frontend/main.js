@@ -1,8 +1,17 @@
 // Vendored locally (frontend/vendor) so the board works fully offline — no CDN dependency.
+import { getJson, postJson } from "./api.js";
+import { initBoardSize, refitBoard } from "./board-size.js";
+import { initInsights, loadInsights, showInsights } from "./insights.js";
+import { checkNotices } from "./notices.js";
+import { initPhone } from "./phone.js";
+import { appMode, autoSync, coachAiAuto, historyEnabled, personalizeHistory, puzzleAnimations,
+  puzzleAutoAdvance, syncMax, useAppConfig } from "./preferences.js";
 import { badge, describeMove, evaluation, focusStrip, historyCard, renderPlayers,
-  renderReport, renderStrip } from "/review.js";
-import { Chessground } from "/vendor/chessground.min.js";
-import { Chess } from "/vendor/chess.min.js";
+  renderReport, renderStrip } from "./review.js";
+import { initSettings } from "./settings.js";
+import { $, clamp, escapeHtml, renderMarkdown } from "./util.js";
+import { Chessground } from "./vendor/chessground.min.js";
+import { Chess } from "./vendor/chess.min.js";
 
 // --- state ---------------------------------------------------------------
 const chess = new Chess();
@@ -76,18 +85,12 @@ let historyGames = []; // all rows from the last /api/history fetch
 let historyCount = 10; // how many to show now ("Show more" grows it)
 const HISTORY_PAGE = 10; // initial count + how many more each "Show more"
 
-// App mode (double-click launcher): on open, auto-load the user's most recent game.
 // `appUsername` is the Lichess handle (config.LICHESS_USERNAME); it drives "open my latest game"
 // and the Lichess panel placeholder. `chesscomUsername` is the configured chess.com handle — it
 // drives the automatic chess.com sync on launch (new games are fetched + analyzed into My games)
 // and the chess.com autoload for users without a Lichess handle.
-let appMode = false;
 let appUsername = "";
 let chesscomUsername = "";
-// Auto-sync the configured chess.com user's newest games on launch (a Settings option, default on):
-// check the most recent `syncMax` games and analyze any not already in history.
-let autoSync = true;
-let syncMax = 5;
 // Rapid-refresh detection: if the user hammers Load/Sync on the Chess.com tab (a fresh game not
 // showing yet), surface a small "chess.com is slow to publish — upload the PGN instead" hint.
 let chesscomRefreshTimes = [];
@@ -96,20 +99,7 @@ const CHESSCOM_REFRESH_TRIGGER = 3;
 // On-demand Claude-written end-of-game summary: generated when the user presses the button, or
 // automatically per game when `coachAiAuto` is on (a Settings option). `coachAiToken` invalidates
 // an in-flight request when a new game is opened so a stale summary never lands on the wrong game.
-let coachAiAuto = false;
 let coachAiToken = 0;
-// Whether chat questions inject the cross-game coaching profile (a Settings option, default on).
-let personalizeHistory = true;
-// Network-access checkbox state when the Settings panel was opened, so Save can tell whether it
-// changed and warn that a restart is needed for a bind-address change to actually take effect.
-let initialLanAccess = false;
-let settingsWebPort = 8765; // last-known port, for the LAN-access hint text
-// Credentials that are saved but withheld from this device; their fields show as blank.
-let secretsHidden = [];
-let codexStatus = null;
-let aiOptions = []; // from /api/settings, in order of precedence
-let historyEnabled = true;
-let settingsLanIp = null; // this computer's LAN address (from /api/settings), for the same hint
 
 // --- puzzle mode ---------------------------------------------------------
 // A focused tactical trainer that reuses the same chessground board + chess.js instance. When
@@ -121,8 +111,6 @@ let puzzleConfigCache = null; // /api/puzzle/config result (rating, has_engine, 
 let puzzleData = null; // current puzzle {id, fen, moves(not sent), side_to_move, ...}
 let puzzleSolveColor = "white";
 let puzzleDone = false; // true once solved/failed/given-up (board locked, result shown)
-let puzzleAnimations = true; // Settings toggle: play the board solve/miss animations vs. text only
-let puzzleAutoAdvance = false; // Settings toggle: auto-load the next puzzle a beat after a solve (default off)
 let puzzleAdvanceTimer = null; // pending auto-advance timeout handle (cancelled on any nav/interaction)
 // The rating summary from the FIRST wrong move (which already applied the Glicko loss). Kept so the
 // final "Solved after a miss" card can surface that the rating already moved, rather than looking
@@ -181,8 +169,6 @@ let inStormReview = false; // true while reviewing one finished storm puzzle on 
 let solutionPlay = null; // {fens, ucis, sans, lastMoves, idx, yourMove, solved}
 let solutionGen = 0; // bumped to cancel an in-flight fetch/animation (leaving, new puzzle, manual scrub)
 
-const $ = (id) => document.getElementById(id);
-const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 // Phone layout (the "Phone layout" block at the end of styles.css). Only for behaviour CSS can't
 // express; it's false at desktop widths, so every desktop code path stays exactly as it was.
 const PHONE_MQ = window.matchMedia("(max-width: 640px)");
@@ -325,11 +311,7 @@ async function deepenBestMoves(fen, myGen) {
     if (myGen !== searchGen) return;
     let res;
     try {
-      res = await fetch("/api/best-moves", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ fen, depth, multipv: 3 }),
-      }).then((r) => r.json());
+      res = await postJson("/api/best-moves", { fen, depth, multipv: 3 });
     } catch (_) {
       return;
     }
@@ -356,11 +338,7 @@ async function fetchThreats(fen, myGen) {
   if (myGen !== searchGen) return;
   let res;
   try {
-    res = await fetch("/api/threats", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ fen, depth: THREAT_DEPTH, multipv: 3 }),
-    }).then((r) => r.json());
+    res = await postJson("/api/threats", { fen, depth: THREAT_DEPTH, multipv: 3 });
   } catch (_) {
     return;
   }
@@ -608,11 +586,7 @@ function undoOne() {
 
 async function syncExplore() {
   try {
-    const info = await fetch("/api/best-move", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ fen: chess.fen() }),
-    }).then((r) => r.json());
+    const info = await postJson("/api/best-move", { fen: chess.fen() });
     setEvalBar(
       info.side_to_move === "white" ? info.win_percent : 100 - info.win_percent,
       mateWhiteFromEval(info.eval, info.side_to_move),
@@ -665,14 +639,8 @@ async function onUserMove(orig, dest, promotion) {
   $("verdict").dataset.cls = "pending";
   let res;
   try {
-    const r = await fetch("/api/evaluate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ fen: fenBefore, move: uci }),
-    });
-    if (!r.ok) throw new Error(`engine error (${r.status})`);
-    res = await r.json();
-  } catch (err) {
+    res = await postJson("/api/evaluate", { fen: fenBefore, move: uci });
+  } catch (_) {
     // Never leave the verdict stuck on "Evaluating…": surface the failure so the user
     // can retry instead of thinking the board froze.
     exploreVerdict = { error: true };
@@ -819,7 +787,7 @@ function renderMistakeList() {
 
 async function selectMistake(i) {
   const myGen = chatGen;
-  const pos = await fetch(`/api/position/${i}`).then((r) => r.json());
+  const pos = await getJson(`/api/position/${i}`);
   if (myGen !== chatGen) return; // a different game opened while we were fetching
   if (pos.error) return;
   currentMistake = i;
@@ -917,45 +885,11 @@ function updateNav() {
 }
 
 // --- chat ("why?") -------------------------------------------------------
-const escapeHtml = (s) =>
-  s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
-
 // The tactical motifs among a puzzle's themes (fork, pin...), without tags like "middlegame". Falls back
 // to the raw themes when nothing tactical is tagged.
 function motifThemes(themes) {
   const t = (themes || []).filter((x) => x && !puzzleConfigCache?.non_motif_themes?.includes(x) && !/^mateIn\d/.test(x));
   return t.length ? t : (themes || []).filter((x) => x && !/^mateIn\d/.test(x));
-}
-
-// Minimal, safe markdown → HTML: escape first, then bold / italic / code / lists / paragraphs.
-function renderMarkdown(text) {
-  const lines = escapeHtml(text).split("\n");
-  let html = "";
-  let inList = false;
-  const inline = (s) =>
-    s
-      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-      .replace(/`([^`]+)`/g, "<code>$1</code>")
-      .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
-  for (const raw of lines) {
-    const line = raw.trim();
-    const li = line.match(/^[-*]\s+(.*)/);
-    if (li) {
-      if (!inList) {
-        html += "<ul>";
-        inList = true;
-      }
-      html += `<li>${inline(li[1])}</li>`;
-    } else {
-      if (inList) {
-        html += "</ul>";
-        inList = false;
-      }
-      if (line) html += `<p>${inline(line)}</p>`;
-    }
-  }
-  if (inList) html += "</ul>";
-  return html || "<p></p>";
 }
 
 function addChatMsg(cls, text) {
@@ -976,7 +910,7 @@ async function restoreChat() {
   const myGen = chatGen;
   let hist;
   try {
-    hist = await fetch("/api/chat-history").then((r) => r.json());
+    hist = await getJson("/api/chat-history");
   } catch (_) {
     return;
   }
@@ -1003,18 +937,14 @@ async function sendChat(ev) {
   const sentFor = chatGen;
   const pending = addChatMsg("bot pending", "Checking the position…");
   try {
-    const res = await fetch("/api/chat", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        question: q,
-        fen: chess.fen(), // the exact board on screen → "what should I do here?"
-        last_move: chatMove, // the move in question → "why is this bad?"
-        move_fen: chatFen, // the position that move was played from
-        session_id: chatSession,
-        use_profile: personalizeHistory, // personalize with cross-game history (Settings toggle)
-      }),
-    }).then((r) => r.json());
+    const res = await postJson("/api/chat", {
+      question: q,
+      fen: chess.fen(), // the exact board on screen → "what should I do here?"
+      last_move: chatMove, // the move in question → "why is this bad?"
+      move_fen: chatFen, // the position that move was played from
+      session_id: chatSession,
+      use_profile: personalizeHistory, // personalize with cross-game history (Settings toggle)
+    });
     pending.remove();
     if (chatGen !== sentFor) return;
     if (res.error) {
@@ -1159,11 +1089,7 @@ async function fetchCoachAI(force = false) {
   setCoachAI("pending");
   let res;
   try {
-    res = await fetch("/api/coach", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ force: !!force }),
-    }).then((r) => r.json());
+    res = await postJson("/api/coach", { force: !!force });
   } catch (_) {
     if (tok === coachAiToken) { setCoachAI("error", "Couldn't reach the summary service."); showCoachButton(true); }
     return;
@@ -1200,18 +1126,16 @@ async function loadAll() {
   try {
     if (!sessionStorage.getItem("chessAppSession")) {
       sessionStorage.setItem("chessAppSession", "1");
-      await fetch("/api/chat-reset", { method: "POST" }).catch(() => {});
+      await postJson("/api/chat-reset").catch(() => {});
     }
   } catch (_) {}
   // Identity + app-mode come from the server (settings-backed), so one source of truth.
   try {
-    const cfg = await fetch("/api/app-config").then((r) => r.json());
-    appMode = !!cfg.app_mode;
+    const cfg = await getJson("/api/app-config");
+    useAppConfig(cfg);
     appUsername = (cfg.lichess_username || "").trim();
     chesscomUsername = (cfg.chesscom_username || "").trim();
-    historyEnabled = cfg.history_enabled !== false;
     $("library-sync").disabled = !historyEnabled;
-    usePreferences(cfg);
   } catch (_) {}
   if (appUsername) $("lichess-user").placeholder = appUsername;
   if (chesscomUsername) $("chesscom-user").placeholder = chesscomUsername;
@@ -1220,21 +1144,19 @@ async function loadAll() {
   // forget) so we know before touching the board whether to resume puzzle mode after a reload.
   let wantPuzzle = false;
   try {
-    const cfg = await fetch("/api/puzzle/config").then((r) => r.json());
+    const cfg = await getJson("/api/puzzle/config");
     if (cfg && cfg.enabled) {
       puzzleConfigCache = cfg;
       $("mode-switch").hidden = false;
       wantPuzzle = lsGet(PZ_MODE_KEY) === "1"; // persisted across full app restarts
     }
   } catch (_) {}
-  checkSetup(); // surface a banner if Stockfish / the claude CLI is missing (fire-and-forget)
-  checkUpdates(); // surface an "update available" banner in app mode (fire-and-forget)
-  checkOnline(); // surface a banner if there's no internet (network features unavailable)
+  checkNotices();
 
   // If the user opens a game while this startup load is still in flight (beginProvisional bumps
   // chatGen), abandon it — otherwise the stale session/timeline would clobber the new game's state.
   const myGen = chatGen;
-  const session = await fetch("/api/session").then((r) => r.json());
+  const session = await getJson("/api/session");
   if (myGen !== chatGen) return;
   if (session.empty) {
     if (wantPuzzle) {
@@ -1250,7 +1172,7 @@ async function loadAll() {
   }
   applySession(session);
   if (appMode) refreshLibrary();
-  const tl = await fetch("/api/timeline").then((r) => r.json());
+  const tl = await getJson("/api/timeline");
   if (myGen !== chatGen) return;
   applyTimeline(tl);
   // Skip the analysis board navigation when we're about to resume puzzle mode (it would clobber the
@@ -1261,338 +1183,6 @@ async function loadAll() {
   restoreChat(); // restore any in-memory Q&A for the game already on the board (e.g. after a refresh)
   prepareCoachAI(session); // show a saved AI summary outright, else offer the button
   if (wantPuzzle) await setPuzzleMode(true, { resume: true });
-}
-
-// --- setup self-check banner ---------------------------------------------
-// Hits /api/doctor (mirrors `python -m server.doctor`). A missing Stockfish is a blocker (red,
-// always shown); a missing `claude` CLI only disables the AI chat + coach summary (amber, and
-// dismissible — remembered so we don't nag). Fire-and-forget; failures are silent.
-async function checkSetup() {
-  const banner = $("setup-banner");
-  if (!banner) return;
-  let checks;
-  try {
-    checks = (await fetch("/api/doctor").then((r) => r.json())).checks || {};
-  } catch (_) {
-    return;
-  }
-  const sf = checks.stockfish || { ok: true };
-  const cl = checks.coach || { ok: true };
-  $("coach-connection").textContent = cl.ok ? "Snowie · " + (cl.detail || "AI coach") : "Snowie · Coach disconnected";
-  $("connection-state").textContent = cl.ok ? cl.detail : cl.hint;
-  $("coach-connection").classList.toggle("connected", !!cl.ok);
-  $("chat-hint").textContent = cl.sees_moves
-    ? "Questions include this position, engine lines and the game’s moves."
-    : "Questions include this position and its engine lines.";
-  const arch = sf.arch || { suboptimal: false };
-
-  if (!sf.ok) {
-    showSetupBanner(
-      banner,
-      true,
-      `<b>Stockfish engine not found.</b> ${escapeHtml(sf.hint || "Install Stockfish to analyze games.")}`,
-      null
-    );
-  } else if (arch.suboptimal && localStorage.getItem("hideArchBanner") !== "1") {
-    showArchFixBanner(banner);
-  } else if (!cl.ok && localStorage.getItem("hideCoachSetupBanner") !== cl.detail) {
-    showSetupBanner(banner, false, "<b>Coach disconnected</b> · " + escapeHtml(cl.hint || "Check Settings → Engine & AI."),
-      () => localStorage.setItem("hideCoachSetupBanner", cl.detail));
-  } else {
-    banner.hidden = true;
-  }
-}
-
-// Apple Silicon running the Intel Stockfish under Rosetta 2 (works, but slower for a search-heavy
-// engine — the symptom of the old first-run install bug). Offer a one-click swap to the native
-// arm64 build: POST /api/fix-stockfish-arch downloads it, pins it, and restarts the engine. Amber,
-// dismissible (remembered so we don't nag).
-function showArchFixBanner(banner) {
-  banner.classList.remove("err");
-  const dismiss = () => {
-    banner.hidden = true;
-    localStorage.setItem("hideArchBanner", "1");
-  };
-  banner.innerHTML =
-    '<span class="sb-msg"><b>Stockfish is the Intel build running under Rosetta&nbsp;2.</b> ' +
-    "It works, but the native Apple&nbsp;Silicon (arm64) engine is noticeably faster. " +
-    '<button class="sb-fix" type="button">Download arm64 build</button></span>' +
-    '<button class="sb-x" type="button" aria-label="Dismiss" title="Dismiss">×</button>';
-  banner.querySelector(".sb-x").addEventListener("click", dismiss);
-  const fix = banner.querySelector(".sb-fix");
-  fix.addEventListener("click", async () => {
-    fix.disabled = true;
-    fix.textContent = "Downloading…";
-    let res;
-    try {
-      res = await fetch("/api/fix-stockfish-arch", { method: "POST" }).then((r) => r.json());
-    } catch (_) {
-      res = null;
-    }
-    if (res && res.ok) {
-      banner.classList.remove("err");
-      banner.innerHTML =
-        '<span class="sb-msg"><b>Now using the native arm64 Stockfish.</b> Analyses will run faster.</span>' +
-        '<button class="sb-x" type="button" aria-label="Dismiss" title="Dismiss">×</button>';
-      banner.querySelector(".sb-x").addEventListener("click", () => (banner.hidden = true));
-    } else {
-      fix.disabled = false;
-      fix.textContent = "Retry";
-      const msg = banner.querySelector(".sb-msg");
-      if (msg && !msg.querySelector(".sb-err")) {
-        const err = document.createElement("span");
-        err.className = "sb-err";
-        err.textContent = " " + ((res && res.error) || "Download failed — check your internet connection.");
-        msg.appendChild(err);
-      }
-    }
-  });
-  banner.hidden = false;
-}
-
-function showSetupBanner(banner, isErr, msgHtml, onDismiss) {
-  banner.classList.toggle("err", isErr);
-  banner.innerHTML =
-    `<span class="sb-msg">${msgHtml}</span>` +
-    `<button class="sb-x" type="button" aria-label="Dismiss" title="Dismiss">×</button>`;
-  banner.querySelector(".sb-x").addEventListener("click", () => {
-    banner.hidden = true;
-    if (onDismiss) onDismiss();
-  });
-  banner.hidden = false;
-}
-
-// --- offline notice ------------------------------------------------------
-// Hits /api/connectivity (cached server-side reachability probe). When there's no internet, the
-// network-only features won't work: Lichess game fetch + endgame tablebase always, and the Claude-
-// backed AI chat / coach summary too — UNLESS a local LLM is configured (then AI stays available
-// offline). Amber, informational, dismissible (remembered for the session so we don't nag).
-async function checkOnline() {
-  const banner = $("offline-banner");
-  if (!banner) return;
-  if (sessionStorage.getItem("hideOfflineBanner") === "1") return;
-  let info;
-  try {
-    info = await fetch("/api/connectivity").then((r) => r.json());
-  } catch (_) {
-    return; // can't even reach our own server — leave it to the page-load failure to be visible
-  }
-  if (!info || info.online !== false) return; // online (or unknown) — nothing to warn about
-
-  let msg =
-    "<b>You're offline.</b> Local analysis (Stockfish) works as normal, but " +
-    "<b>Lichess game fetch</b> and the <b>endgame tablebase</b> need internet and won't be available.";
-  if (!info.local_llm) {
-    // No local LLM, so the AI chat / coach summary go through Claude over the network.
-    msg +=
-      " The <b>AI chat &amp; coach summary</b> also won't work — they need internet (or a " +
-      "local LLM, which you can set up in ⚙ Settings).";
-  }
-  msg += " Paste or upload a PGN to review a game.";
-  showSetupBanner(banner, false, msg, () =>
-    sessionStorage.setItem("hideOfflineBanner", "1")
-  );
-}
-
-// --- update-available banner (app mode only) -----------------------------
-// Hits /api/update-check (throttled GitHub release lookup). Non-blocking, dismissible notice when a
-// newer release is out: info-blue for minor/patch, red for a major bump. Self-updatable installs
-// (git/zip) get a one-click "Update now" (staged, applied by the launcher on the next reopen); the
-// read-only .app gets a download link. Dismissal is remembered per version, so a newer release
-// re-notifies. Fire-and-forget; failures are silent.
-async function checkUpdates() {
-  // Shown on EVERY launch, not just the double-click app: someone who cloned the repo and runs
-  // `uv run python scripts/run_web.py` (or reaches the board through Claude Code) has no other way
-  // to find out a release is out. It stays unobtrusive: per-version dismissal, a throttled check,
-  // CHESS_UPDATE_CHECK=0 to turn it off, and nothing at all unless this install is actually behind
-  // (a dev checkout whose pyproject is already ahead of the latest tag never sees it).
-  const banner = $("update-banner");
-  if (!banner) return;
-  let info;
-  try {
-    info = await fetch("/api/update-check").then((r) => r.json());
-  } catch (_) {
-    return;
-  }
-  if (!info || !info.update_available || !info.latest) return;
-  if (localStorage.getItem("hideUpdateBanner") === info.latest) return; // dismissed this version
-
-  const major = info.severity === "major";
-  banner.classList.remove("guide");
-  banner.classList.toggle("err", major); // red for major, else the info-blue .update
-  banner.classList.toggle("update", !major);
-  const v = escapeHtml(info.latest);
-  const lead = major ? `<b>Major update v${v} available.</b>` : `<b>Update available — v${v}.</b>`;
-  // git/zip self-update in place; the read-only .app needs a guided manual download. Without a
-  // launcher there's nothing to apply a staged update on the next start, so we update immediately
-  // and the user restarts however they started it.
-  const how = !info.can_self_update
-    ? "A new version is ready."
-    : appMode
-      ? "Click Update now, then reopen the app to finish. Your games &amp; settings are kept."
-      : "Click Update now, then restart the server to finish. Your games &amp; settings are kept.";
-  const action = info.can_self_update
-    ? `<button class="sb-btn" type="button" id="update-now">Update now</button>`
-    : `<button class="sb-btn" type="button" id="update-guide">How to update</button>`;
-
-  banner.innerHTML =
-    `<span class="sb-msg">${lead} ${how}</span>` +
-    action +
-    dismissX();
-  wireDismiss(banner, info);
-  const now = banner.querySelector("#update-now");
-  if (now) now.addEventListener("click", () => applyUpdate(now));
-  const guide = banner.querySelector("#update-guide");
-  if (guide) guide.addEventListener("click", () => showAppUpdateGuide(banner, info));
-  banner.hidden = false;
-}
-
-function dismissX() {
-  return `<button class="sb-x" type="button" aria-label="Dismiss" title="Dismiss">×</button>`;
-}
-function wireDismiss(banner, info) {
-  banner.querySelector(".sb-x").addEventListener("click", () => {
-    banner.hidden = true;
-    localStorage.setItem("hideUpdateBanner", info.latest); // remember per version
-  });
-}
-
-// The .app is read-only at runtime, so it can't self-update — expand the banner into step-by-step
-// install instructions (incl. the one-time unsigned-app "Open" step) and reassure that data is kept.
-function showAppUpdateGuide(banner, info) {
-  const url = escapeHtml(info.release_url || "#");
-  banner.classList.add("guide"); // full-width stacked layout
-  banner.innerHTML =
-    `<span class="sb-msg"><b>Update to v${escapeHtml(info.latest)}</b>` +
-    `<ol class="sb-steps">` +
-    `<li><a href="${url}" target="_blank" rel="noopener">Download the latest version</a> from the Releases page (the <code>…-macos.zip</code>).</li>` +
-    `<li>Double-click the downloaded <code>.zip</code> to unzip it.</li>` +
-    `<li>Drag <b>Tintin's AI Chess Analysis.app</b> into your <b>Applications</b> folder, replacing the old one. (Any location works — it doesn't have to be Applications.)</li>` +
-    `<li>First open: right-click the app → <b>Open</b> → <b>Open</b> (macOS asks once because the app isn't Apple-signed).</li>` +
-    `<li>That's it — your games, analysis, and settings carry over automatically.</li>` +
-    `</ol></span>` +
-    dismissX();
-  wireDismiss(banner, info);
-}
-
-// POST /api/apply-update, the one place that knows WHICH apply path this session has:
-//   * launcher-started app (app mode) -> stage a sentinel; the launcher applies it on the next
-//     start, when nothing is running from the files being replaced. The safer path, so it stays
-//     the default.
-//   * anything else (clone run directly, the MCP board) -> `{now: true}`: update the checkout
-//     right away, because no launcher will ever consume a sentinel. Deps sort themselves out,
-//     since `uv run` syncs the environment on the next start.
-async function requestUpdateApply() {
-  try {
-    const res = await fetch("/api/apply-update", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(appMode ? {} : { now: true }),
-    }).then((r) => r.json());
-    return res || { ok: false };
-  } catch (_) {
-    return { ok: false, error: "Couldn't reach the server." };
-  }
-}
-
-// The banner's Update button. We can't reliably relaunch from a browser tab, so the end state is
-// always an instruction: reopen the app (staged) or restart the server (applied in place).
-async function applyUpdate(btn) {
-  btn.disabled = true;
-  btn.textContent = appMode ? "Staging…" : "Updating…";
-  const msg = $("update-banner").querySelector(".sb-msg");
-  const res = await requestUpdateApply();
-  if (res && res.ok) {
-    if (!appMode) {
-      if (msg)
-        msg.innerHTML =
-          "<b>Updated.</b> Restart the app (stop and re-run it) to load the new version.";
-      btn.remove();
-      return;
-    }
-    if (msg) msg.innerHTML = "<b>Update staged.</b> Quit and reopen the app to finish updating.";
-    btn.textContent = "Quit now";
-    btn.disabled = false;
-    btn.onclick = () => {
-      try {
-        navigator.sendBeacon("/api/closing"); // app-liveness then shuts the server down
-      } catch (_) {}
-      window.close(); // works if the tab was script-opened; otherwise the message guides the user
-    };
-  } else {
-    if (msg)
-      msg.innerHTML =
-        "<b>Couldn't update.</b> " + escapeHtml((res && res.error) || "Try again later.");
-    btn.textContent = "Update now";
-    btn.disabled = false;
-  }
-}
-
-// Settings -> About -> "Check for updates". The startup banner only runs in app mode and is
-// dismissible per version, so this is the way anyone else (a git checkout, a dev run, the board
-// behind Claude Code) can find out a release is out, and re-check after dismissing. Forces a fresh
-// GitHub lookup rather than trusting the throttled cache.
-async function checkUpdateFromSettings() {
-  const btn = $("set-check-update");
-  const status = $("set-update-status");
-  const detail = $("set-update-detail");
-  btn.disabled = true;
-  status.textContent = "Checking…";
-  detail.textContent = "";
-  let info;
-  try {
-    info = await fetch("/api/update-check?force=1").then((r) => r.json());
-  } catch (_) {
-    info = null;
-  }
-  btn.disabled = false;
-  if (!info || (!info.latest && !info.current)) {
-    status.textContent = "Couldn't check right now (are you online?).";
-    return;
-  }
-  if (!info.update_available) {
-    status.textContent = info.latest
-      ? `Up to date (v${info.latest} is the latest).`
-      : "Up to date.";
-    return;
-  }
-  status.textContent = `v${info.latest} is available.`;
-  if (info.can_self_update) {
-    // git / zip installs can apply in place: same sentinel the banner's button writes.
-    const go = document.createElement("button");
-    go.type = "button";
-    go.className = "sb-btn";
-    go.textContent = "Update now";
-    go.addEventListener("click", async () => {
-      go.disabled = true;
-      go.textContent = appMode ? "Staging…" : "Updating…";
-      const res = await requestUpdateApply();
-      if (res && res.ok) {
-        detail.textContent = appMode
-          ? "Update staged. Quit and reopen the app to finish. Your games and settings are kept."
-          : "Updated. Restart the app (stop and re-run it) to load the new version. Your games and settings are kept.";
-        go.remove();
-      } else {
-        detail.textContent = (res && res.error) || "Couldn't update. Try again later.";
-        go.disabled = false;
-        go.textContent = "Update now";
-      }
-    });
-    detail.textContent = "";
-    detail.appendChild(go);
-  } else {
-    // The .app bundle is read-only at runtime, so point at the download instead.
-    const link = document.createElement("a");
-    link.href = info.release_url || "#";
-    link.target = "_blank";
-    link.rel = "noopener";
-    link.textContent = "Download the latest version";
-    detail.textContent = "";
-    detail.appendChild(link);
-    detail.append(
-      " — unzip it and drag the app into Applications, replacing the old one. Your games and settings carry over.",
-    );
-  }
 }
 
 // --- app mode: auto-open the latest Lichess game -------------------------
@@ -1624,12 +1214,8 @@ let refreshInFlight = null;
 const sourceNames = { chesscom: "Chess.com", lichess: "Lichess", pgn: "PGN" };
 
 async function syncSource(source, count) {
-  const res = await fetch("/api/sync/" + source, {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ max: count }),
-  });
-  const result = await res.json();
-  if (!res.ok || result.error) throw new Error(result.error || "Sync unavailable");
+  const result = await postJson("/api/sync/" + source, { max: count });
+  if (result.error) throw new Error(result.error);
   if (source === "chesscom" && result.new_games) clearChesscomHint();
   return result;
 }
@@ -1699,7 +1285,7 @@ async function autoOpenLatestChesscom(username) {
   const q = new URLSearchParams({ username, max: "1" });
   let data;
   try {
-    data = await fetch("/api/chesscom/games?" + q.toString()).then((r) => r.json());
+    data = await getJson("/api/chesscom/games?" + q.toString());
   } catch (_) {
     $("game-meta").textContent = "Could not reach Chess.com — pick a game from the Games panel.";
     return;
@@ -1721,11 +1307,7 @@ async function saveIdentity(lichess, chesscom) {
   chesscomUsername = (chesscom || "").trim();
   if (appUsername) $("lichess-user").placeholder = appUsername;
   try {
-    await fetch("/api/settings", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username: appUsername, chesscom_username: chesscomUsername }),
-    });
+    await postJson("/api/settings", { username: appUsername, chesscom_username: chesscomUsername });
   } catch (_) {}
 }
 
@@ -1734,11 +1316,7 @@ async function saveUsername(username) {
   appUsername = (username || "").trim();
   if (appUsername) $("lichess-user").placeholder = appUsername;
   try {
-    await fetch("/api/settings", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username: appUsername }),
-    });
+    await postJson("/api/settings", { username: appUsername });
   } catch (_) {}
 }
 
@@ -1755,7 +1333,7 @@ async function autoOpenLatest(username) {
   const q = new URLSearchParams({ username, max: "1" });
   let data;
   try {
-    data = await fetch("/api/lichess/games?" + q.toString()).then((r) => r.json());
+    data = await getJson("/api/lichess/games?" + q.toString());
   } catch (_) {
     $("game-meta").textContent = "Could not reach Lichess — pick a game from the Games panel.";
     return;
@@ -1945,11 +1523,7 @@ async function openGame(pgn, side, source = "pgn", saved = true) {
   // is already "ready", so we skip polling and render immediately.
   let st = null;
   try {
-    st = await fetch("/api/analyze", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ pgn, player: side || "auto", source, saved }),
-    }).then((r) => r.json());
+    st = await postJson("/api/analyze", { pgn, player: side || "auto", source, saved });
   } catch (_) {}
   if (!st || (st.error && st.status !== "error")) { onAnalysisError(st?.error || "Could not open game."); return; }
   followReview(st);
@@ -1966,11 +1540,7 @@ function followReview(st) {
 async function openBatch(pgnText, side, username) {
   let res;
   try {
-    res = await fetch("/api/analyze-batch", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ pgn: pgnText, player: side || "auto", username: username || "" }),
-    }).then((r) => r.json());
+    res = await postJson("/api/analyze-batch", { pgn: pgnText, player: side || "auto", username: username || "" });
   } catch (_) {
     $("history-status").textContent = "Could not start analysis.";
     return;
@@ -1991,7 +1561,7 @@ function startPolling() {
   const timer = pollTimer = setInterval(async () => {
     let st;
     try {
-      st = await fetch("/api/analysis-status").then((r) => r.json());
+      st = await getJson("/api/analysis-status");
     } catch (_) {
       return;
     }
@@ -2013,8 +1583,8 @@ function stopPolling() {
 }
 
 async function onAnalysisReady() {
-  const session = await fetch("/api/session").then((r) => r.json());
-  const tl = await fetch("/api/timeline").then((r) => r.json());
+  const session = await getJson("/api/session");
+  const tl = await getJson("/api/timeline");
   // Where the user navigated during phase 1, or while the above loaded — only meaningful if a
   // provisional timeline existed for THIS game (when the PGN couldn't be replayed client-side,
   // `cur` is a stale index from the previous game and would land on an arbitrary move).
@@ -2068,7 +1638,7 @@ async function loadHistory(doneMsg, { resetPaging = false, polling = false } = {
   const generation = ++historyGeneration;
   let data;
   try {
-    data = await fetch("/api/history").then((r) => r.json());
+    data = await getJson("/api/history");
   } catch (_) {
     if (generation !== historyGeneration) return;
     if (historyMode === "normal") $("history-status").textContent = "Could not load history.";
@@ -2162,7 +1732,7 @@ async function loadSource(source, username, force = false) {
       await loadHistory();
     } else {
       const query = new URLSearchParams({username: who, max: String(count)});
-      data = await fetch(`/api/${source}/games?${query}`).then(r => r.json());
+      data = await getJson(`/api/${source}/games?${query}`);
     }
   } catch (e) {
     data = {error: e.message || `Could not reach ${name}.`};
@@ -2319,82 +1889,6 @@ function pgnHeaders(pgn) {
   }
 }
 
-// --- insights panel --------------------------------------------------------
-// Cross-game themes + stats for the configured user over a chosen time window, aggregated
-// server-side from the analyzed-games history (GET /api/insights). Refreshed whenever the
-// history list reloads (i.e. as new games are analyzed) and when the period changes.
-let insightsDays = 30;
-
-async function loadInsights() {
-  const body = $("insights-body");
-  if (!body) return;
-  let data;
-  try {
-    data = await fetch(`/api/insights?days=${insightsDays}`).then((r) => r.json());
-  } catch (_) {
-    body.innerHTML = `<p class="muted">Could not load insights.</p>`;
-    return;
-  }
-  renderInsights(data);
-}
-
-function renderInsights(d) {
-  const body = $("insights-body");
-  if (!d || d.error) {
-    body.innerHTML = `<p class="muted">${escapeHtml((d && d.error) || "No data.")}</p>`;
-    return;
-  }
-  if (!d.games) {
-    body.innerHTML = `<p class="muted">No analyzed games in this period yet.</p>`;
-    return;
-  }
-  const r = d.results || {};
-  const mt = d.mistake_totals || {};
-  const parts = [];
-  parts.push(
-    `<div class="ins-stat"><b>${d.games}</b> game${d.games === 1 ? "" : "s"} · ` +
-      `${r.win || 0}W–${r.loss || 0}L–${r.draw || 0}D` +
-      (d.avg_accuracy != null ? ` · <b>${d.avg_accuracy}%</b> avg accuracy` : "") +
-      `</div>`
-  );
-  parts.push(
-    `<div class="ins-stat muted">${mt.blunder || 0} blunders · ${mt.mistake || 0} mistakes · ` +
-      `${mt.inaccuracy || 0} inaccuracies</div>`
-  );
-  const motifs = (d.top_motifs || []).slice(0, 5);
-  if (motifs.length) {
-    parts.push(
-      `<h3>Recurring themes</h3><ul class="ins-list">` +
-        motifs
-          .map(
-            (m) =>
-              `<li>${escapeHtml(m.label || m.motif)} <span class="muted">×${m.count}</span></li>`
-          )
-          .join("") +
-        `</ul>`
-    );
-  }
-  if (d.weakest_phase) {
-    parts.push(`<div class="ins-stat">Weakest phase: <b>${escapeHtml(d.weakest_phase)}</b></div>`);
-  }
-  const ops = (d.openings || []).slice(0, 3);
-  if (ops.length) {
-    parts.push(
-      `<h3>Most played openings</h3><ul class="ins-list">` +
-        ops
-          .map(
-            (o) =>
-              `<li>${escapeHtml(o.opening)} <span class="muted">×${o.games}` +
-              (o.avg_accuracy != null ? ` · ${o.avg_accuracy}%` : "") +
-              `</span></li>`
-          )
-          .join("") +
-        `</ul>`
-    );
-  }
-  body.innerHTML = parts.join("");
-}
-
 // Just the tab chrome (active button + which form/list is shown), no data fetch.
 function activateTab(mode) {
   historyMode = mode;
@@ -2423,344 +1917,12 @@ function reflectSetAsMe(who) {
   btn.textContent = isMe ? "✓ This is your account" : "Set as my account";
 }
 
-// --- settings panel ------------------------------------------------------
-// "Coaching memory" is a friendly single-choice front for the two profile windows
-// (profile_recent + profile_lifetime). Each preset sets both at once.
-const PROFILE_PRESETS = {
-  balanced: {
-    recent: "100", lifetime: "all",
-    hint: "Coaches on your last 100 games for current form, plus your whole history for long-term patterns.",
-  },
-  recent: {
-    recent: "100", lifetime: "0",
-    hint: "Focuses only on your last 100 games; older games are ignored.",
-  },
-  all: {
-    recent: "0", lifetime: "all",
-    hint: "Weighs every game you've played equally, recent or old.",
-  },
-};
-
-// The two Advanced number fields are the source of truth; the dropdown is a convenience that
-// fills them. Match the current field values to a preset (or "custom" for any other combination).
-function profileModeFromFields() {
-  const r = $("set-recent").value.trim();
-  const l = $("set-lifetime").value.trim().toLowerCase() || "all"; // blank lifetime == "all"
-  for (const [mode, p] of Object.entries(PROFILE_PRESETS)) {
-    if (r === p.recent && l === p.lifetime) return mode;
-  }
-  return "custom";
-}
-
-// Picking a named preset writes its windows into the Advanced fields.
-function applyProfilePreset() {
-  const p = PROFILE_PRESETS[$("set-profile-mode").value];
-  if (p) {
-    $("set-recent").value = p.recent;
-    $("set-lifetime").value = p.lifetime;
-  }
-  updateProfileHint();
-}
-
-// Editing a window by hand flips the dropdown to the matching preset (or "Custom").
-function syncProfileModeFromFields() {
-  $("set-profile-mode").value = profileModeFromFields();
-  updateProfileHint();
-}
-
-function updateProfileHint() {
-  const mode = $("set-profile-mode").value;
-  $("set-profile-hint").textContent = PROFILE_PRESETS[mode]
-    ? PROFILE_PRESETS[mode].hint
-    : "Using your own window sizes from the fields below.";
-}
-
-// Mistake sensitivity: a checkbox auto-scales it to each game's PGN rating (default on). Unchecking
-// reveals a slider whose value is a representative Elo (stored as `player_elo`; blank = Auto). The
-// tier label tracks the same casual/intermediate/advanced/master bands the backend tunes against.
-const SKILL_DEFAULT_ELO = "1200"; // where the slider starts when first switching to manual
-
-// Named levels along the slider. Each entry is [minimum Elo, label]; the label shown is the highest
-// tier whose minimum the value has reached. Anchors: Beginner 400, Intermediate 1200, Advanced 1800,
-// Master 2300, with in-between levels so every slider stop reads as a recognisable strength.
-const SKILL_TIERS = [
-  [400, "Beginner"],
-  [700, "Novice"],
-  [1000, "Casual"],
-  [1200, "Intermediate"],
-  [1500, "Club player"],
-  [1800, "Advanced"],
-  [2100, "Expert"],
-  [2300, "Master"],
-];
-
-function eloTier(elo) {
-  let label = SKILL_TIERS[0][1];
-  for (const [min, name] of SKILL_TIERS) {
-    if (elo >= min) label = name;
-  }
-  return label;
-}
-
-// Show/hide the "how many recent games to check" field to match the auto-sync checkbox.
-function updateChesscomSyncUI() {
-  $("chesscom-sync-max-field").hidden = !$("set-chesscom-sync").checked;
-}
-
-// The warning text is static in index.html; once the box is checked, append where the board will
-// be reachable so the user knows exactly what to type on their phone.
-function updateLanHint() {
-  const host = settingsLanIp || "<this computer's LAN IP>";
-  $("set-lan-connect").textContent = $("set-lan-access").checked
-    ? `Once restarted, on a phone or tablet on the same Wi-Fi scan the QR code under 📱 Phone at the top (the board is at http://${host}:${settingsWebPort}, but other devices must scan the code to pair first).`
-    : "";
-}
-
-// The "Send key as" picker only matters once there's a key to send (a local server needs none),
-// so keep it out of the way until the key field has something in it.
-function updateLlmKeyUI() {
-  const hasKey = secretsHidden.includes("local_llm_api_key") || !!$("set-local-llm-key").value.trim();
-  $("set-llm-key-header-row").hidden = !hasKey;
-}
-
-// Under the ChatGPT checkbox: say whether the Codex CLI is ready, or what setup step is missing.
-function updateCodexStatus() {
-  const el = $("set-codex-status");
-  if (!el) return;
-  const s = codexStatus;
-  if (!s) {
-    el.textContent = "";
-  } else if (!s.installed) {
-    el.textContent = "Codex CLI not found on this computer. Install it first: npm install -g @openai/codex";
-  } else if (!s.logged_in) {
-    el.textContent = "Codex CLI found but not signed in with ChatGPT. Run `codex login` in a terminal, then reopen Settings.";
-  } else {
-    el.textContent = "Codex CLI found and signed in with ChatGPT.";
-  }
-  // Only flag a missing step as a problem once the user actually wants to use it.
-  el.classList.toggle("set-warn", !!s && $("set-codex-enabled").checked && !(s.installed && s.logged_in));
-}
-
-// Several backends can answer the "why?" chat, so spell out which one the current fields select:
-// the first one that's on, in the server's order of precedence.
-function updateAiBackendHint() {
-  const on = {
-    local: !!$("set-local-llm-url").value.trim(),
-    codex: $("set-codex-enabled").checked,
-    anthropic: secretsHidden.includes("anthropic_api_key") || !!$("set-anthropic-key").value.trim(),
-    claude: true, // the default
-  };
-  // "On" badge on each collapsed option the current fields enable.
-  document.querySelectorAll(".set-ai-opt").forEach((opt) => {
-    opt.querySelector(".set-ai-on").hidden = !on[opt.id.replace("set-ai-opt-", "")];
-  });
-  const [using, ...rest] = aiOptions.filter((o) => on[o.id]);
-  if (!using) return; // settings failed to load
-  const unused = rest.filter((o) => o.id !== "claude").map((o) => o.name);
-  const note = unused.length ? `it overrides ${unused.join(" and ")}` : using.note;
-  const b = document.createElement("b");
-  b.textContent = using.name;
-  $("set-ai-backend").replaceChildren("Now using: ", b, note && ` (${note})`);
-}
-
-// Show/hide the slider to match the checkbox and refresh the readout.
-function updateSkillUI() {
-  const auto = $("set-skill-auto").checked;
-  $("skill-manual").hidden = auto;
-  if (!auto) {
-    const elo = parseInt($("set-elo").value, 10);
-    $("set-elo-label").textContent = `${eloTier(elo)} · ~${elo} Elo`;
-  }
-}
-
-// The settings the page itself acts on, from /api/app-config or a save.
-function usePreferences(s) {
-  autoSync = s.chesscom_sync !== false;
-  syncMax = Number(s.chesscom_sync_max) || 5;
-  coachAiAuto = !!s.coach_ai_auto;
-  personalizeHistory = s.personalize_history !== false;
-  puzzleAnimations = s.puzzle_animations !== false;
-  puzzleAutoAdvance = !!s.puzzle_auto_advance;
-}
-
-// The controls that map straight to one setting. The few that don't (skill level, review depth,
-// network access) are handled by name in openSettings and saveSettings.
-const settingControls = () => [...document.querySelectorAll("#settings-form [data-setting]")];
-
-function fillSettingControls(s) {
-  for (const el of settingControls()) {
-    const key = el.dataset.setting;
-    if (el.type === "checkbox") {
-      el.checked = s[key];
-      continue;
-    }
-    // A value set by hand (env / settings.json) may not be one of the listed options: add it, so
-    // saving keeps it instead of silently replacing it.
-    if (el.tagName === "SELECT" && ![...el.options].some((o) => o.value === s[key])) {
-      el.add(new Option(`${s[key]} (custom)`, s[key]));
-    }
-    el.value = s[key];
-    // Opened from another device: a saved credential isn't sent here, and a blank field keeps it.
-    el.dataset.placeholder ??= el.placeholder || "";
-    el.placeholder = secretsHidden.includes(key) ? "saved (hidden on other devices)" : el.dataset.placeholder;
-  }
-}
-
-async function openSettings() {
-  $("settings-status").textContent = "";
-  let data;
-  try {
-    data = await fetch("/api/settings").then((r) => r.json());
-  } catch (_) {
-    $("settings-status").textContent = "Could not load settings.";
-    $("settings").hidden = false;
-    return;
-  }
-  const s = data.settings || {};
-  secretsHidden = data.secrets_hidden;
-  fillSettingControls({ ...s, anthropic_model: s.anthropic_model || "claude-opus-5" });
-  updateChesscomSyncUI();
-  syncProfileModeFromFields();
-  // Mistake sensitivity: a stored rating means manual (slider shown); blank means auto-scale.
-  const elo = (s.player_elo || "").trim();
-  $("set-skill-auto").checked = !elo;
-  $("set-elo").value = elo || SKILL_DEFAULT_ELO;
-  updateSkillUI();
-  const lan = (s.web_host || "").trim().toLowerCase();
-  $("set-lan-access").checked = !["", "127.0.0.1", "localhost", "::1"].includes(lan);
-  initialLanAccess = $("set-lan-access").checked;
-  settingsWebPort = data.web_port || settingsWebPort;
-  settingsLanIp = data.lan_ip || null;
-  updateLanHint();
-  const depthSelect = $("set-depth");
-  const depth = String(s.sweep_depth || 16);
-  if (![...depthSelect.options].some(o => o.value === depth)) {
-    depthSelect.add(new Option(depth + " · Environment default", depth));
-  }
-  depthSelect.value = depth;
-  updateLlmKeyUI();
-  codexStatus = data.codex || null;
-  aiOptions = data.ai_options;
-  updateCodexStatus();
-  updateAiBackendHint();
-  // Open the options already in use, and leave the rest collapsed.
-  $("set-ai-opt-local").open = !!$("set-local-llm-url").value.trim();
-  $("set-ai-opt-codex").open = $("set-codex-enabled").checked;
-  $("set-ai-opt-anthropic").open =
-    secretsHidden.includes("anthropic_api_key") || !!$("set-anthropic-key").value.trim();
-  // About tab: version, where the data lives, and a clean slate for the update check.
-  $("set-version").textContent = `Tintin's AI Chess Analysis v${data.current_version || "?"}`;
-  $("set-data-dir").value = data.data_dir || "";
-  $("set-update-status").textContent = "";
-  $("set-update-detail").textContent = "";
-  $("set-ollama-status").textContent = "";
-  $("set-ollama-pick-row").hidden = true; // picker only appears after a successful Detect
-  $("set-sf-status").textContent = data.stockfish_ok
-    ? "Stockfish engine found ✓"
-    : "Stockfish not found — analysis won't run until this points at the engine.";
-  // Open on the tab most relevant to what the user is doing (Puzzles while solving, else Account).
-  activateSettingsTab(puzzleMode ? "puzzles" : "account");
-  $("settings").hidden = false;
-  if (!puzzleMode) $("set-username").focus();
-}
-
-// Switch the Settings panel to one category tab.
-function activateSettingsTab(name) {
-  document
-    .querySelectorAll(".set-tab-btn")
-    .forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
-  document
-    .querySelectorAll(".set-panel")
-    .forEach((p) => p.classList.toggle("active", p.dataset.panel === name));
-}
-
-// One-click model detection: fill in the default URL if blank, ask the backend what models the
-// local server offers (Ollama-native or OpenAI-compatible), populate the picker, and auto-select
-// the first one if none is chosen yet.
-async function detectOllama() {
-  const status = $("set-ollama-status");
-  status.textContent = "Looking for models…";
-  const url = $("set-local-llm-url").value.trim();
-  let data;
-  try {
-    const q = url ? `?url=${encodeURIComponent(url)}` : "";
-    data = await fetch(`/api/ollama/models${q}`).then((r) => r.json());
-  } catch (_) {
-    status.textContent = "Could not reach the server.";
-    return;
-  }
-  if (!data.ok) {
-    status.textContent = data.error || "No model server found.";
-    return;
-  }
-  if (!url) $("set-local-llm-url").value = data.base_url; // adopt the URL we found it at
-  const sel = $("set-ollama-model-select");
-  sel.innerHTML = "";
-  for (const name of data.models) {
-    const opt = document.createElement("option");
-    opt.value = name;
-    opt.textContent = name;
-    sel.appendChild(opt);
-  }
-  if (!data.models.length) {
-    $("set-ollama-pick-row").hidden = true;
-    status.textContent =
-      "The server is running but lists no models. Pull/add one first (Ollama: ollama pull qwen2.5-coder).";
-    return;
-  }
-  // Show the picker; keep the existing model if it's one Ollama has, else default to the first.
-  $("set-ollama-pick-row").hidden = false;
-  const current = $("set-local-llm-model").value.trim();
-  const chosen = data.models.includes(current) ? current : data.models[0];
-  sel.value = chosen;
-  $("set-local-llm-model").value = chosen;
-  status.textContent = `Found ${data.models.length} model${data.models.length === 1 ? "" : "s"} ✓ — pick one and Save.`;
-}
-
-async function saveSettings(e) {
-  e.preventDefault();
-  $("settings-status").textContent = "Saving…";
-  const patch = Object.fromEntries(settingControls().map((el) =>
-    [el.dataset.setting, el.type === "checkbox" ? el.checked : el.value.trim()]));
-  const depth = Number($("set-depth").value);
-  if ([14, 16, 18, 20].includes(depth)) patch.sweep_depth = depth; // not an environment default
-  // Auto-scale on -> blank (read each game's Elo); off -> the slider's chosen Elo.
-  patch.player_elo = $("set-skill-auto").checked ? "" : $("set-elo").value.trim();
-  // Only send the bind address when the box actually changed, so saving anything else never
-  // overwrites a host set another way (e.g. CHESS_WEB_HOST pointing at one specific interface).
-  const lanChanged = $("set-lan-access").checked !== initialLanAccess;
-  if (lanChanged) patch.web_host = $("set-lan-access").checked ? "0.0.0.0" : "127.0.0.1";
-  let res;
-  try {
-    res = await fetch("/api/settings", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(patch),
-    }).then((r) => r.json());
-  } catch (_) {
-    $("settings-status").textContent = "Could not save settings.";
-    return;
-  }
-  if (res.error) {
-    $("settings-status").textContent = res.error;
-    return;
-  }
-  checkSetup();
-  appUsername = (res.settings && res.settings.username) || "";
-  chesscomUsername = (res.settings && res.settings.chesscom_username) || "";
+function onSettingsSaved(settings) {
+  appUsername = settings.username || "";
+  chesscomUsername = settings.chesscom_username || "";
   if (appUsername) $("lichess-user").placeholder = appUsername;
-  if (lanChanged) {
-    // The socket is already bound; the new host only takes effect after a full app restart, so
-    // keep the panel open a beat with an explicit note instead of silently closing as usual.
-    initialLanAccess = $("set-lan-access").checked;
-    $("settings-status").textContent = "Saved. Restart the app for the network-access change to take effect.";
-    setTimeout(() => { $("settings").hidden = true; }, 2200);
-  } else {
-    $("settings").hidden = true;
-  }
   // Apply the auto-summary preference without clobbering a summary that's already shown/pending:
   // only act when nothing's there yet (turn-on -> generate now; turn-off -> offer the button).
-  usePreferences(res.settings);
   const card = $("coach-ai");
   const busy = card && !card.hidden && !card.classList.contains("err");
   if (timeline.length && !busy && !reviewFailed) {
@@ -2777,7 +1939,7 @@ async function saveSettings(e) {
 async function refreshReport() {
   if (analyzing || reviewFailed || !timeline.length || !gameReport) return;
   const generation = chatGen;
-  const session = await fetch("/api/session").then((r) => r.json()).catch(() => null);
+  const session = await getJson("/api/session").catch(() => null);
   if (!session || session.empty || generation !== chatGen) return;
   gameReport = session;
   renderReport(gameReport, timeline, jumpToClass);
@@ -2943,155 +2105,6 @@ window.addEventListener("resize", () => {
   wasDrawer = now;
   document.body.classList.toggle("history-hidden", now);
 });
-
-// --- board resizing (the iPad-style drag handle, #col-resizer) ------------------------------
-// Everything board-sized derives from the CSS var --board-size, which falls back to the
-// responsive --board-default unless we set an explicit --board-user (a px override). We keep the
-// user's chosen px in localStorage and re-clamp it on every apply, so it never overflows the row.
-const BOARD_SIZE_KEY = "chessBoardSize";
-let boardSizeUser = null; // px override, or null = use the responsive default
-
-const BOARD_MIN = 240;
-
-let boardRedrawPending = false;
-function scheduleBoardRedraw() {
-  // Chessground caches its bounds, so it needs a redraw to re-place pieces after the board's
-  // rendered size changes (a resize, an override, or the panel scrollbar appearing/disappearing).
-  // Debounced to one redraw per frame — a ResizeObserver can fire many times in a burst.
-  if (!ground || boardRedrawPending) return;
-  boardRedrawPending = true;
-  requestAnimationFrame(() => {
-    boardRedrawPending = false;
-    if (ground) ground.redrawAll();
-  });
-}
-
-// Anchor the fixed drag handle to the board panel's *measured* right edge (+ a small gap) instead
-// of a CSS var that can't see the panel's scrollbar gutter. This keeps the separator and the board
-// reading the same width, so the handle clears the scrollbar in every browser (Chrome overlay,
-// Firefox reserved-gutter) and in puzzle mode (no eval bar) alike. See issue #5.
-const RESIZER_GAP = 6;
-function positionResizer() {
-  const rez = $("col-resizer");
-  const col = document.querySelector(".board-col");
-  if (!rez || !col) return;
-  // Hidden on narrow/stacked layouts (CSS display:none) — nothing to place.
-  if (getComputedStyle(rez).display === "none") return;
-  const right = col.getBoundingClientRect().right; // viewport coords == fixed-position origin
-  rez.style.left = Math.round(right + RESIZER_GAP) + "px";
-}
-
-function applyBoardSize() {
-  const root = document.documentElement;
-  if (boardSizeUser == null) {
-    root.style.removeProperty("--board-user");
-  } else {
-    boardSizeUser = Math.max(BOARD_MIN, Math.round(boardSizeUser));
-    root.style.setProperty("--board-user", boardSizeUser + "px");
-    // The stylesheet caps the size (--limit-board). Keep what is really shown, so a size past the
-    // cap is never saved and the next nudge back takes effect at once.
-    const stacked = getComputedStyle($("col-resizer")).display === "none";
-    const shown = Math.round($("board").getBoundingClientRect().width);
-    if (!stacked && shown >= BOARD_MIN && shown < boardSizeUser - 8) boardSizeUser = shown;
-  }
-  scheduleBoardRedraw();
-  positionResizer();
-}
-
-// Watch the board's rendered size (changes on window resize even with no user override, on an
-// override drag, and when the panel scrollbar toggles) and keep chessground's bounds + the
-// separator in sync. Without this, a responsive resize with no --board-user left the pieces
-// mis-centered against stale bounds (the old window-resize handler only redrew when an override
-// was set). See issue #5.
-function observeBoardLayout() {
-  const board = $("board");
-  const col = document.querySelector(".board-col");
-  if (typeof ResizeObserver === "undefined") return;
-  if (board) {
-    new ResizeObserver(() => {
-      scheduleBoardRedraw();
-      positionResizer();
-    }).observe(board);
-  }
-  // The panel's own width changes independently of the board when its scrollbar gutter appears or
-  // the eval bar is hidden (puzzle mode) — reposition the handle for those too.
-  if (col) new ResizeObserver(() => positionResizer()).observe(col);
-}
-
-function restoreBoardSize() {
-  try {
-    const v = parseInt(localStorage.getItem(BOARD_SIZE_KEY) || "", 10);
-    if (Number.isFinite(v) && v > 0) boardSizeUser = v;
-  } catch (_) {}
-  applyBoardSize();
-}
-
-function resetBoardSize() {
-  boardSizeUser = null;
-  try {
-    localStorage.removeItem(BOARD_SIZE_KEY);
-  } catch (_) {}
-  applyBoardSize();
-}
-
-function persistBoardSize() {
-  if (boardSizeUser == null) return;
-  try {
-    localStorage.setItem(BOARD_SIZE_KEY, String(boardSizeUser));
-  } catch (_) {}
-}
-
-function initBoardResizer() {
-  const rez = $("col-resizer");
-  if (!rez) return;
-  let startX = 0;
-  let startSize = 0;
-  let dragging = false;
-  const onMove = (e) => {
-    if (!dragging) return;
-    // Board is on the left, so dragging right (positive delta) grows it.
-    boardSizeUser = startSize + (e.clientX - startX);
-    applyBoardSize();
-  };
-  const onUp = () => {
-    if (!dragging) return;
-    dragging = false;
-    rez.classList.remove("dragging");
-    document.body.style.userSelect = "";
-    window.removeEventListener("pointermove", onMove);
-    window.removeEventListener("pointerup", onUp);
-    persistBoardSize();
-  };
-  rez.addEventListener("pointerdown", (e) => {
-    e.preventDefault();
-    dragging = true;
-    startX = e.clientX;
-    // Start from whatever the board is actually rendered at (works whether or not an override is set).
-    startSize = Math.round($("board").getBoundingClientRect().width);
-    rez.classList.add("dragging");
-    document.body.style.userSelect = "none";
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-  });
-  // Double-click resets to the responsive default.
-  rez.addEventListener("dblclick", resetBoardSize);
-  // Keyboard nudge for accessibility (handle is focusable).
-  rez.addEventListener("keydown", (e) => {
-    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-    e.preventDefault();
-    const base = boardSizeUser == null ? Math.round($("board").getBoundingClientRect().width) : boardSizeUser;
-    boardSizeUser = base + (e.key === "ArrowRight" ? 24 : -24);
-    applyBoardSize();
-    persistBoardSize();
-  });
-  // Re-clamp a fixed board size when the window changes (so it can't overflow a now-smaller window).
-  // With no override the responsive board still changes size, so always re-place the handle (and the
-  // ResizeObserver redraws the pieces); with an override, re-clamp too.
-  window.addEventListener("resize", () => {
-    if (boardSizeUser != null) applyBoardSize();
-    else positionResizer();
-  });
-}
 
 // --- puzzle mode ---------------------------------------------------------
 
@@ -3312,16 +2325,7 @@ async function setPuzzleMode(on, opts = {}) {
   document.body.classList.toggle("puzzle-mode", on);
   $("mode-analyze").classList.toggle("active", !on);
   $("mode-puzzles").classList.toggle("active", on);
-  // Puzzle mode frees the eval-bar + Games-column width, so the two modes have different board-size
-  // bounds. Re-clamp any user override to the mode we're entering (also redraws the board).
-  if (boardSizeUser != null) applyBoardSize();
-  // The mode swap hides/shows elements around the board, shifting its on-screen position; chessground
-  // caches its bounding rect, so without a redraw grabs land offset from the cursor. Recompute bounds
-  // after the layout settles (next frame).
-  requestAnimationFrame(() => {
-    if (ground) ground.redrawAll();
-    positionResizer(); // eval bar hides/shows, so the panel's right edge (and the handle) moves
-  });
+  refitBoard();
   if (on) {
     lsSet(PZ_MODE_KEY, "1"); // remember across reloads AND full app restarts (any launcher)
     closeHistoryDrawer();
@@ -3329,7 +2333,7 @@ async function setPuzzleMode(on, opts = {}) {
     bestArrows = [];
     loadPuzzleResults();
     if (!puzzleConfigCache) {
-      puzzleConfigCache = await fetch("/api/puzzle/config").then((r) => r.json()).catch(() => null);
+      puzzleConfigCache = await getJson("/api/puzzle/config").catch(() => null);
     }
     // "From your games" needs the engine (it validates moves live); disable the segment otherwise.
     const hasEngine = !!(puzzleConfigCache && puzzleConfigCache.has_engine);
@@ -3385,7 +2389,7 @@ async function resumeCurrentPuzzle() {
   const myGen = ++puzzleGen;
   let cur;
   try {
-    cur = await fetch("/api/puzzle/current").then((r) => r.json());
+    cur = await getJson("/api/puzzle/current");
   } catch (_) {
     return false;
   }
@@ -3452,7 +2456,7 @@ async function loadNextPuzzle(opts = {}) {
   if (puzzleWeakness && src === "lichess") q.set("weakness", "1");
   let p;
   try {
-    p = await fetch("/api/puzzle/next?" + q.toString()).then((r) => r.json());
+    p = await getJson("/api/puzzle/next?" + q.toString());
   } catch (_) {
     if (myGen === puzzleGen) puzzleBusy = false;
     pzStatus("Couldn't load a puzzle.");
@@ -3572,18 +2576,14 @@ async function sendPuzzleChat(ev) {
   const moveInQuestion =
     puzzleData.source === "your_games" ? puzzleData.played_uci : puzzleData._yourMove || null;
   try {
-    const res = await fetch("/api/chat", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        question: q,
-        fen: puzzleChatFen || puzzleData.solve_fen || puzzleData.fen || null,
-        last_move: moveInQuestion,
-        puzzle: true,
-        session_id: puzzleChatSession,
-        use_profile: personalizeHistory,
-      }),
-    }).then((r) => r.json());
+    const res = await postJson("/api/chat", {
+      question: q,
+      fen: puzzleChatFen || puzzleData.solve_fen || puzzleData.fen || null,
+      last_move: moveInQuestion,
+      puzzle: true,
+      session_id: puzzleChatSession,
+      use_profile: personalizeHistory,
+    });
     pending.remove();
     if (res.error) {
       pzChatMsg("bot err", res.error);
@@ -3620,11 +2620,7 @@ async function onPuzzleMove(orig, dest) {
 
   let res;
   try {
-    res = await fetch("/api/puzzle/move", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: puzzleData.id, uci }),
-    }).then((r) => r.json());
+    res = await postJson("/api/puzzle/move", { id: puzzleData.id, uci });
   } catch (_) {
     if (myGen !== puzzleGen) return;
     chess.undo();
@@ -3814,7 +2810,7 @@ async function startStorm() {
   pzStatus("");
   let view;
   try {
-    view = await fetch("/api/puzzle/storm/start", { method: "POST" }).then((r) => r.json());
+    view = await postJson("/api/puzzle/storm/start");
   } catch (_) {
     pzStatus("Couldn't start storm.");
     btn.hidden = false;
@@ -3859,7 +2855,7 @@ async function stormTimeUp() {
   if (!stormRunning) return;
   let view;
   try {
-    view = await fetch("/api/puzzle/storm/next").then((r) => r.json());
+    view = await getJson("/api/puzzle/storm/next");
   } catch (_) {
     view = { ended: true, score: stormScore };
   }
@@ -3927,7 +2923,7 @@ function setStormSide(color) {
 async function stormServeNext() {
   let view;
   try {
-    view = await fetch("/api/puzzle/storm/next").then((r) => r.json());
+    view = await getJson("/api/puzzle/storm/next");
   } catch (_) {
     pzStatus("Couldn't load the next puzzle.");
     return;
@@ -3960,11 +2956,7 @@ async function onStormMove(orig, dest) {
 
   let res;
   try {
-    res = await fetch("/api/puzzle/storm/move", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ uci }),
-    }).then((r) => r.json());
+    res = await postJson("/api/puzzle/storm/move", { uci });
   } catch (_) {
     if (myGen !== stormGen) return;
     chess.undo();
@@ -4050,8 +3042,7 @@ function finishStorm(view) {
   if (view && Array.isArray(view.log)) {
     populateStormReview(view.log);
   } else {
-    fetch("/api/puzzle/storm/review")
-      .then((r) => r.json())
+    getJson("/api/puzzle/storm/review")
       .then((d) => populateStormReview((d && d.log) || []))
       .catch(() => populateStormReview([]));
   }
@@ -4174,7 +3165,7 @@ async function startSolutionPlayback({ id, yourMove = null, solved = true, anima
     if (!id) return;
     let sol;
     try {
-      sol = await fetch("/api/puzzle/solution?id=" + encodeURIComponent(id)).then((r) => r.json());
+      sol = await getJson("/api/puzzle/solution?id=" + encodeURIComponent(id));
     } catch (_) {
       return; // no solution available (e.g. a mistake puzzle) -> the card still works, just no playback
     }
@@ -4295,7 +3286,7 @@ async function summarizeStormRun() {
   out.innerHTML = '<p class="muted">Reviewing your run…</p>';
   let res;
   try {
-    res = await fetch("/api/puzzle/storm/summary", { method: "POST" }).then((r) => r.json());
+    res = await postJson("/api/puzzle/storm/summary");
   } catch (_) {
     out.innerHTML = '<p class="muted">Summary failed — try again.</p>';
     btn.disabled = false;
@@ -4309,7 +3300,7 @@ async function summarizeStormRun() {
 function endStormRun({ abandon } = {}) {
   stopStormClock();
   if (stormRunning && abandon) {
-    fetch("/api/puzzle/storm/end", { method: "POST" }).catch(() => {});
+    postJson("/api/puzzle/storm/end").catch(() => {});
   }
   stormRunning = false;
   stormBusy = false;
@@ -4336,7 +3327,7 @@ function renderPuzzleBadge(p) {
 async function replayMistake(p) {
   let row = null;
   try {
-    const { games } = await fetch("/api/history").then((r) => r.json());
+    const { games } = await getJson("/api/history");
     row = games.find(
       (r) => r.game_id === p.game_id && r.reviewed_side === p.reviewed_side && r.has_pgn && r.pgn
     );
@@ -4542,7 +3533,7 @@ async function loadPuzzleStatCard() {
   if (!card) return;
   let st;
   try {
-    st = await fetch("/api/puzzle/state").then((r) => r.json());
+    st = await getJson("/api/puzzle/state");
   } catch (_) {
     return;
   }
@@ -4583,11 +3574,7 @@ async function puzzleShowSolution() {
   renderPuzzleBoard(false);
   let res;
   try {
-    res = await fetch("/api/puzzle/giveup", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: puzzleData.id }),
-    }).then((r) => r.json());
+    res = await postJson("/api/puzzle/giveup", { id: puzzleData.id });
   } catch (_) {
     if (myGen !== puzzleGen) return;
     puzzleBusy = false;
@@ -4623,15 +3610,11 @@ async function puzzleExplain() {
   out.innerHTML = '<p class="muted">Analyzing the position…</p>';
   let res;
   try {
-    res = await fetch("/api/puzzle/explain", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        id: puzzleData.id,
-        outcome: puzzleData._outcome,
-        your_move: puzzleData._yourMove,
-      }),
-    }).then((r) => r.json());
+    res = await postJson("/api/puzzle/explain", {
+      id: puzzleData.id,
+      outcome: puzzleData._outcome,
+      your_move: puzzleData._yourMove,
+    });
   } catch (_) {
     out.innerHTML = '<p class="muted">Explanation failed — try again.</p>';
     btn.disabled = false;
@@ -4653,11 +3636,7 @@ async function puzzleHint() {
   if (!puzzleData || puzzleDone) return;
   let res;
   try {
-    res = await fetch("/api/puzzle/hint", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: puzzleData.id }),
-    }).then((r) => r.json());
+    res = await postJson("/api/puzzle/hint", { id: puzzleData.id });
   } catch (_) {
     return;
   }
@@ -4692,170 +3671,6 @@ function setPuzzleDifficulty(which) {
   loadNextPuzzle();
 }
 
-// --- 📱 Phone popover ------------------------------------------------------
-// Opened only from the header button (it never pops up by itself). Shows a QR code + the address for
-// opening this board on a phone on the same Wi-Fi, or explains how to turn network access on. The
-// state comes from /api/phone-access, the same source the AI chat uses, so both agree.
-// "Problems connecting?": collapsed by default (a native <details>), opened only if the user presses it.
-// Keep in sync with the troubleshooting line in ai_coach._APP_HELP so the chat says the same.
-const PHONE_HELP_HTML =
-  `<details class="pp-help"><summary>Problems connecting?</summary><ul>` +
-  `<li><b>Same Wi-Fi.</b> The phone has to be on the same Wi-Fi as this computer. Mobile data (4G/5G) won't work, so turn Wi-Fi on on the phone.</li>` +
-  `<li><b>Guest or public Wi-Fi.</b> Guest, hotel, school and many office networks block devices from reaching each other. Use your main home network.</li>` +
-  `<li><b>Firewall.</b> The first time, Windows (or a Mac with its firewall on) asks whether to allow incoming connections: choose Allow. On Windows, if you missed it: Windows Security, then Firewall &amp; network protection, then Allow an app through firewall.</li>` +
-  `<li><b>The address changed.</b> After a router or computer restart the address can change, and restarting the app changes the pairing key. Open 📱 Phone again and scan the new code.</li>` +
-  `<li><b>VPN.</b> A VPN on this computer can show the wrong address or block local connections. Pause it, then open 📱 Phone again.</li>` +
-  `<li><b>Keep the app running.</b> The phone connects to this computer, so leave the app open and don't let the computer sleep.</li>` +
-  `<li><b>"Not secure" in the browser</b> is expected: the board comes straight from your own computer over your Wi-Fi, without https.</li>` +
-  `</ul></details>`;
-
-let qrLibPromise = null;
-function loadQrLib() {
-  // Vendored (offline) and loaded lazily, so a normal page load never pays for it.
-  if (window.qrcode) return Promise.resolve(window.qrcode);
-  if (!qrLibPromise) {
-    qrLibPromise = new Promise((resolve, reject) => {
-      const s = document.createElement("script");
-      s.src = "/vendor/qrcode.js";
-      s.onload = () => (window.qrcode ? resolve(window.qrcode) : reject(new Error("qrcode missing")));
-      s.onerror = () => {
-        qrLibPromise = null;
-        reject(new Error("qrcode failed to load"));
-      };
-      document.head.appendChild(s);
-    });
-  }
-  return qrLibPromise;
-}
-
-// True when this page was opened on the computer running the app (not from a phone over Wi-Fi).
-function isLocalPage() {
-  return ["127.0.0.1", "localhost", "::1", "[::1]"].includes(location.hostname);
-}
-
-function positionPhonePop() {
-  const pop = $("phone-pop");
-  const r = $("phone-toggle").getBoundingClientRect();
-  const w = pop.offsetWidth || 320;
-  pop.style.top = Math.round(r.bottom + 8) + "px";
-  pop.style.left = Math.round(clamp(r.right - w, 8, window.innerWidth - w - 8)) + "px";
-  // Opening "Problems connecting?" makes it taller: scroll inside rather than run off a short window.
-  pop.style.maxHeight = Math.max(160, Math.round(window.innerHeight - r.bottom - 20)) + "px";
-}
-
-async function openPhonePop() {
-  const pop = $("phone-pop");
-  pop.hidden = false;
-  $("phone-toggle").setAttribute("aria-expanded", "true");
-  pop.innerHTML = `<div class="pp-title">📱 Use this board on your phone</div><div class="pp-note">Checking…</div>`;
-  positionPhonePop();
-  let st = null;
-  try {
-    st = await fetch("/api/phone-access").then((r) => r.json());
-  } catch (_) {}
-  if (pop.hidden) return; // closed while we were checking
-  await renderPhonePop(st);
-  positionPhonePop();
-}
-
-function closePhonePop() {
-  $("phone-pop").hidden = true;
-  $("phone-toggle").setAttribute("aria-expanded", "false");
-}
-
-async function renderPhonePop(st) {
-  const pop = $("phone-pop");
-  const title = `<div class="pp-title">📱 Use this board on your phone</div>`;
-  if (!st) {
-    pop.innerHTML = title + `<div class="pp-note">Couldn't check right now. Try again in a moment.</div>`;
-    return;
-  }
-  if (st.active && st.url) {
-    let qr = "";
-    try {
-      const lib = await loadQrLib();
-      const code = lib(0, "M");
-      code.addData(st.url);
-      code.make();
-      qr = `<div class="pp-qr"><img alt="QR code for ${escapeHtml(st.url)}" src="${code.createDataURL(4, 0)}"></div>`;
-    } catch (_) {} // no QR: the address below still works
-    pop.innerHTML =
-      title +
-      `<div class="pp-row">${qr}<div>Scan the code with your phone's camera. It pairs the phone with this computer; typing just the address won't work.</div></div>` +
-      `<div class="pp-url">${escapeHtml(st.address || st.url)}</div>` +
-      `<div class="pp-note">The code contains a private pairing key, so don't share a screenshot of it. ` +
-      `Restarting the app changes the key; scan the new code to reconnect.</div>` +
-      `<div class="pp-keep">💻 Keep this computer on and the app running while you use your phone. ` +
-      `If the computer sleeps, shuts down, or the app is closed, the phone can't reach the board.</div>` +
-      `<div class="pp-note">Your phone must be on the same Wi-Fi as this computer.` +
-      (st.restart_needed ? " Network access is switched off in Settings and stops after the next restart." : "") +
-      `</div>` +
-      PHONE_HELP_HTML;
-    return;
-  }
-  if (st.active) {
-    pop.innerHTML =
-      title +
-      `<div class="pp-note">This computer doesn't seem to be on a network right now. Connect it to Wi-Fi and try again.</div>` +
-      PHONE_HELP_HTML;
-    return;
-  }
-  if (st.enabled) {
-    pop.innerHTML =
-      title +
-      `<div>Almost there: restart the app so your phone can connect. The QR code will show up here afterwards.</div>`;
-    return;
-  }
-  pop.innerHTML =
-    title +
-    `<div>Review your games on a phone or tablet on the same Wi-Fi. Turning this on lets devices on ` +
-    `your network connect to this computer; it takes effect after you restart the app.</div>` +
-    `<div class="pp-note">Anyone on the same network could open the board, so only turn this on on ` +
-    `a network you trust, like your home Wi-Fi.</div>` +
-    `<div class="pp-actions"><button type="button" class="pp-btn" id="pp-turn-on">Turn on</button>` +
-    `<button type="button" class="linklike" id="pp-settings">More in Settings</button></div>`;
-  $("pp-turn-on").onclick = turnOnPhoneAccess;
-  $("pp-settings").onclick = async () => {
-    closePhonePop();
-    await openSettings();
-    activateSettingsTab("system");
-  };
-}
-
-async function turnOnPhoneAccess() {
-  const btn = $("pp-turn-on");
-  btn.disabled = true;
-  btn.textContent = "Turning on…";
-  let ok = false;
-  try {
-    const r = await fetch("/api/settings", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ web_host: "0.0.0.0" }),
-    });
-    ok = r.ok;
-  } catch (_) {}
-  if (!ok) {
-    btn.disabled = false;
-    btn.textContent = "Turn on";
-    return;
-  }
-  let st = null;
-  try {
-    st = await fetch("/api/phone-access").then((r) => r.json());
-  } catch (_) {}
-  await renderPhonePop(st);
-  positionPhonePop();
-}
-
-function showInsights(show) {
-  $("history-col").classList.toggle("show-insights", show);
-  $("insights").hidden = !show;
-  $("insights-toggle").setAttribute("aria-pressed", String(show));
-  $("insights-toggle").textContent = show ? "Back to games" : "Insights";
-  if (show) loadInsights();
-}
-
 function cycleError(direction) {
   if (!mistakes.length) return;
   const from = reviewedMoveNode();
@@ -4883,11 +3698,7 @@ function init() {
     lineWidth: 10,
   };
 
-  // Board-resize handle: apply any saved board size now that Chessground exists, then wire drag.
-  restoreBoardSize();
-  initBoardResizer();
-  observeBoardLayout();
-  positionResizer();
+  initBoardSize(ground);
 
   $("back").addEventListener("click", stepBack);
   $("fwd").addEventListener("click", stepForward);
@@ -4902,23 +3713,11 @@ function init() {
     if (!document.hidden && appMode) refreshLibrary();
   });
   setInterval(() => { if (appMode && !document.hidden) refreshLibrary(); }, 120000);
-  $("check-coach").onclick = async () => {
-    $("connection-state").textContent = "Checking…";
-    try {
-      const result = await fetch("/api/settings").then(r => r.json());
-      codexStatus = result.codex || null;
-      updateCodexStatus();
-      await checkSetup();
-    } catch {
-      $("connection-state").textContent = "Could not check the saved provider.";
-    }
-  };
   $("game-search").oninput = () => {
     historyCount = HISTORY_PAGE;
     renderMyGames();
     $("history-list").scrollTop = 0;
   };
-  $("insights-toggle").onclick = () => showInsights($("insights").hidden);
   $("graph").addEventListener("pointermove", (event) => {
     const rect = $("graph").getBoundingClientRect();
     const frac = clamp((event.clientX - rect.left) / rect.width, 0, 1);
@@ -4956,23 +3755,6 @@ function init() {
   PHONE_MQ.addEventListener("change", () => {
     renderMoveBadge();
     highlightCurrentMove();
-  });
-  // 📱 Phone: hidden when this page is itself open on another device (you're already on the phone).
-  if (!isLocalPage()) $("phone-toggle").hidden = true;
-  $("phone-toggle").addEventListener("click", (e) => {
-    e.stopPropagation();
-    if ($("phone-pop").hidden) openPhonePop();
-    else closePhonePop();
-  });
-  document.addEventListener("click", (e) => {
-    const pop = $("phone-pop");
-    if (!pop.hidden && !pop.contains(e.target)) closePhonePop();
-  });
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !$("phone-pop").hidden) closePhonePop();
-  });
-  window.addEventListener("resize", () => {
-    if (!$("phone-pop").hidden) positionPhonePop();
   });
   $("graph").addEventListener("click", onGraphClick);
   $("movelist-expand").addEventListener("click", toggleMoveList);
@@ -5052,11 +3834,6 @@ function init() {
     $("firstrun").hidden = true;
     maybeAutoload();
   });
-  // Insights panel: re-aggregate when the time period changes.
-  $("insights-period").addEventListener("change", (e) => {
-    insightsDays = Number(e.target.value) || 0;
-    loadInsights();
-  });
   // Puzzle mode: top-level Analyze/Puzzles switch + the rail controls.
   $("mode-analyze").addEventListener("click", () => setPuzzleMode(false));
   $("mode-puzzles").addEventListener("click", () => setPuzzleMode(true));
@@ -5079,32 +3856,9 @@ function init() {
   $("pz-review-prev").addEventListener("click", () => solutionStep(-1));
   $("pz-review-next").addEventListener("click", () => solutionStep(1));
 
-  // Settings panel.
-  $("settings-toggle").addEventListener("click", openSettings);
-  $("settings-cancel").addEventListener("click", () => ($("settings").hidden = true));
-  $("settings-form").addEventListener("submit", saveSettings);
-  document
-    .querySelectorAll(".set-tab-btn")
-    .forEach((b) => b.addEventListener("click", () => activateSettingsTab(b.dataset.tab)));
-  $("set-profile-mode").addEventListener("change", applyProfilePreset);
-  $("set-recent").addEventListener("input", syncProfileModeFromFields);
-  $("set-lifetime").addEventListener("input", syncProfileModeFromFields);
-  $("set-skill-auto").addEventListener("change", updateSkillUI);
-  $("set-chesscom-sync").addEventListener("change", updateChesscomSyncUI);
-  $("set-lan-access").addEventListener("change", () => updateLanHint());
-  $("set-elo").addEventListener("input", updateSkillUI);
-  $("set-ollama-detect").addEventListener("click", detectOllama);
-  $("set-local-llm-key").addEventListener("input", updateLlmKeyUI);
-  $("set-local-llm-url").addEventListener("input", updateAiBackendHint);
-  $("set-anthropic-key").addEventListener("input", updateAiBackendHint);
-  $("set-codex-enabled").addEventListener("change", () => {
-    updateCodexStatus();
-    updateAiBackendHint();
-  });
-  $("set-check-update").addEventListener("click", checkUpdateFromSettings);
-  $("set-ollama-model-select").addEventListener("change", (e) => {
-    $("set-local-llm-model").value = e.target.value; // picking a detected model fills the saved field
-  });
+  initInsights();
+  initPhone();
+  initSettings({ puzzlesOpen: () => puzzleMode, onSaved: onSettingsSaved });
   window.addEventListener("keydown", (e) => {
     // Escape blurs the chat box (or any field) so board hotkeys work again.
     if (e.key === "Escape" && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) {

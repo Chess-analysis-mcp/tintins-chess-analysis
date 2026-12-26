@@ -25,7 +25,7 @@ jobs:
         with:
           fetch-depth: 0   # need the annotated tag object so we can read its message for the notes
 
-      # build_app.sh only assembles the bundle (rsync + plist + launcher + optional icon via the
+      # build_app.sh only assembles the bundle (file copy + plist + launcher + optional icon via the
       # preinstalled sips/iconutil). It does NOT need uv/Python/Stockfish — those are fetched on the
       # app's first launch on the end user's machine — so there's nothing else to set up here.
       - name: Build the .app bundle

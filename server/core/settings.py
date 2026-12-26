@@ -19,7 +19,12 @@ from typing import Any, Callable, NamedTuple, Optional
 from server import config
 
 
+TEXT = (str, type(None))  # what a text setting may hold; anything else was typed into settings.json by hand
+
+
 def _text(raw: Any) -> str:
+    if not isinstance(raw, TEXT):
+        raise TypeError(raw)
     return (raw or "").strip()
 
 
@@ -31,7 +36,7 @@ def _positive(raw: Any) -> int:
 
 
 def _stockfish(raw: Any) -> str:
-    path = config.clean_path(raw)
+    path = config.clean_path(_text(raw))
     # Blank = "find it for me": back to auto-detection, same as a launch with no setting.
     return (shutil.which(path) or path) if path else config._resolve_stockfish()
 
@@ -135,16 +140,16 @@ def load(data_dir: Optional[str] = None) -> dict:
 def save(settings: dict, data_dir: Optional[str] = None) -> None:
     path = _path(data_dir)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
+    # This file can hold API keys (SECRET_KEYS), so it is owner-only from the moment it exists, and an
+    # older, more open one is tightened before anything is written to it. Best-effort: on Windows
+    # os.chmod only toggles the read-only attribute (FILE_MODE keeps the owner-write bit, so the file
+    # stays writable there), and some filesystems refuse chmod outright. Neither may break saving.
+    with open(path, "w", encoding="utf-8", opener=lambda p, flags: os.open(p, flags, FILE_MODE)) as fh:
+        try:
+            os.chmod(path, FILE_MODE)
+        except OSError:
+            pass
         json.dump(settings, fh, ensure_ascii=False, indent=2)
-    # This file can hold API keys (SECRET_KEYS), so make it owner-only rather than leaving it at
-    # whatever the umask gives. Best-effort: on Windows os.chmod only toggles the read-only
-    # attribute (FILE_MODE keeps the owner-write bit, so the file stays writable there), and some
-    # filesystems refuse chmod outright. Neither may break saving settings.
-    try:
-        os.chmod(path, FILE_MODE)
-    except OSError:
-        pass
 
 
 def apply(settings: dict) -> None:
@@ -152,14 +157,13 @@ def apply(settings: dict) -> None:
     if str(settings.get("sweep_depth")) in map(str, SWEEP_DEPTHS):
         config.SWEEP_DEPTH = int(settings["sweep_depth"])
     # Identity is composed from three fields together (Lichess handle, chess.com handle, other
-    # accounts) so the canonical player_id + aliases stay coherent. Any field absent from the patch
-    # keeps its current live value.
-    if any(k in settings for k in ("username", "chesscom_username", "aliases")):
-        config._compose_identity(
-            settings.get("username", config.LICHESS_USERNAME),
-            settings.get("chesscom_username", config.CHESSCOM_USERNAME),
-            settings.get("aliases", config.USERNAME_ALIASES_RAW),
-        )
+    # accounts) so the canonical player_id + aliases stay coherent. Any field that is absent from the
+    # patch, or isn't text, keeps its current live value.
+    identity = ("username", "chesscom_username", "aliases")
+    if any(k in settings for k in identity):
+        config._compose_identity(*(
+            settings[k] if k in settings and isinstance(settings[k], TEXT) else getattr(config, SETTINGS[k].attr)
+            for k in identity))
     for key, setting in SETTINGS.items():
         if key in settings and setting.parse:
             try:
@@ -198,8 +202,8 @@ def update(patch: dict, data_dir: Optional[str] = None) -> dict:
             settings[key] = patch[key]
     # Normalise the Stockfish path before persisting so a quoted "Copy as path" paste
     # (common on Windows) is stored clean, not just applied clean.
-    if "stockfish_path" in settings and settings["stockfish_path"]:
-        settings["stockfish_path"] = config.clean_path(settings["stockfish_path"])
+    if patch.get("stockfish_path"):
+        settings["stockfish_path"] = config.clean_path(patch["stockfish_path"])
     save(settings, data_dir)
     apply(settings)
     return effective()
