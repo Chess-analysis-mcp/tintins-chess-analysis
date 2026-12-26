@@ -37,6 +37,11 @@ jobs:
           uv run --extra dev --extra browser playwright install --with-deps --only-shell chromium
           uv run --extra dev --extra browser pytest
 
+      # The runner's own Node is enough: these tests use no packages.
+      - name: Run the browser logic tests
+        if: runner.os == 'Linux'
+        run: node --test tests/node/*.test.mjs
+
   # The real thing on a machine without uv or Stockfish: run the installer the way the double-click
   # launcher does, start the board and review a short game. macOS ships as the .app instead.
   install:
