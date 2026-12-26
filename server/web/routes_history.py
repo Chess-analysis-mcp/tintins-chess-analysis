@@ -8,6 +8,7 @@ spawns a thread).
 """
 from __future__ import annotations
 
+import sqlite3
 from typing import Literal
 
 from fastapi import APIRouter
@@ -34,7 +35,7 @@ class AnalyzeBody(BaseModel):
 
 class SyncBody(BaseModel):
     username: str = ""  # blank -> the configured chess.com handle
-    max: int = 0  # how many recent games to check; 0 -> config.CHESSCOM_SYNC_MAX
+    max: int = 0  # how many recent games to check; 0 -> config.CHESSCOM_SYNC_MAX (both sites)
 
 
 class AnalyzeBatchBody(BaseModel):
@@ -105,15 +106,19 @@ def _sync(source: str, body: SyncBody | None) -> JSONResponse:
         return JSONResponse({"error": "Choose your own account in Settings before syncing."}, status_code=400)
     if not config.HISTORY_ENABLED:
         return JSONResponse({"error": "Game history is disabled."}, status_code=409)
-    default = config.CHESSCOM_SYNC_MAX if source == "chesscom" else config.LICHESS_DEFAULT_MAX
-    amount = body.max if body and body.max > 0 else default
+    amount = body.max if body and body.max > 0 else config.CHESSCOM_SYNC_MAX
     remote = chesscom if source == "chesscom" else lichess
     try:
         games = remote.fetch_user_games(username, max=amount)
     except (chesscom.ChesscomError, lichess.LichessError) as exc:
         return JSONResponse({"error": str(exc)}, status_code=502)
 
-    new = library.ingest([(g.pgn, g.url, "auto") for g in games], source, username)
+    games = [g for g in games if library.is_standard(g.pgn)]
+    try:
+        new = library.ingest([(g.pgn, g.url, "auto") for g in games], source, username)
+    except (sqlite3.Error, OSError):
+        return JSONResponse({"error": "New games can't be saved: the library file is damaged or in use "
+                                      f"({library.path()})."}, status_code=503)
     rows = library.rows()
     # Resume unfinished work on a later sync, including after closing the app mid-batch.
     remaining = jobs.queue_reviews([r for r in rows if r["source"] == source])
@@ -144,7 +149,7 @@ def post_analyze(body: AnalyzeBody) -> JSONResponse:
     """Start a background analysis of `pgn` (reviewing `player`); returns immediately as pending."""
     if not (body.pgn or "").strip():
         return JSONResponse({"error": "No PGN provided."}, status_code=400)
-    library.ingest([(body.pgn, "", body.player or "auto")], body.source)
+    library.save([(body.pgn, "", body.player or "auto")], body.source)
     return JSONResponse(jobs.start(body.pgn, player=body.player or "auto", saved=body.saved))
 
 
@@ -163,7 +168,7 @@ def post_analyze_batch(body: AnalyzeBatchBody) -> JSONResponse:
     platform = history._platform_from_headers(first_headers)
     sides = [_side_for(multipgn.headers_of(g), self_handle, body.player) for g in games]
 
-    library.ingest([(pgn, "", side) for pgn, side in zip(games, sides)], "pgn")
+    library.save([(pgn, "", side) for pgn, side in zip(games, sides)], "pgn")
     jobs.start_batch(games, sides, self_handle=self_handle, platform=platform)
     return JSONResponse(
         {
