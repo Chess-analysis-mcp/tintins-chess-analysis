@@ -1,8 +1,10 @@
 // Vendored locally (frontend/vendor) so the board works fully offline — no CDN dependency.
+import { getJson, postJson } from "./api.js";
 import { badge, describeMove, evaluation, focusStrip, historyCard, renderPlayers,
-  renderReport, renderStrip } from "/review.js";
-import { Chessground } from "/vendor/chessground.min.js";
-import { Chess } from "/vendor/chess.min.js";
+  renderReport, renderStrip } from "./review.js";
+import { $, clamp, escapeHtml, renderMarkdown } from "./util.js";
+import { Chessground } from "./vendor/chessground.min.js";
+import { Chess } from "./vendor/chess.min.js";
 
 // --- state ---------------------------------------------------------------
 const chess = new Chess();
@@ -181,8 +183,6 @@ let inStormReview = false; // true while reviewing one finished storm puzzle on 
 let solutionPlay = null; // {fens, ucis, sans, lastMoves, idx, yourMove, solved}
 let solutionGen = 0; // bumped to cancel an in-flight fetch/animation (leaving, new puzzle, manual scrub)
 
-const $ = (id) => document.getElementById(id);
-const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 // Phone layout (the "Phone layout" block at the end of styles.css). Only for behaviour CSS can't
 // express; it's false at desktop widths, so every desktop code path stays exactly as it was.
 const PHONE_MQ = window.matchMedia("(max-width: 640px)");
@@ -325,11 +325,7 @@ async function deepenBestMoves(fen, myGen) {
     if (myGen !== searchGen) return;
     let res;
     try {
-      res = await fetch("/api/best-moves", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ fen, depth, multipv: 3 }),
-      }).then((r) => r.json());
+      res = await postJson("/api/best-moves", { fen, depth, multipv: 3 });
     } catch (_) {
       return;
     }
@@ -356,11 +352,7 @@ async function fetchThreats(fen, myGen) {
   if (myGen !== searchGen) return;
   let res;
   try {
-    res = await fetch("/api/threats", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ fen, depth: THREAT_DEPTH, multipv: 3 }),
-    }).then((r) => r.json());
+    res = await postJson("/api/threats", { fen, depth: THREAT_DEPTH, multipv: 3 });
   } catch (_) {
     return;
   }
@@ -608,11 +600,7 @@ function undoOne() {
 
 async function syncExplore() {
   try {
-    const info = await fetch("/api/best-move", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ fen: chess.fen() }),
-    }).then((r) => r.json());
+    const info = await postJson("/api/best-move", { fen: chess.fen() });
     setEvalBar(
       info.side_to_move === "white" ? info.win_percent : 100 - info.win_percent,
       mateWhiteFromEval(info.eval, info.side_to_move),
@@ -665,14 +653,8 @@ async function onUserMove(orig, dest, promotion) {
   $("verdict").dataset.cls = "pending";
   let res;
   try {
-    const r = await fetch("/api/evaluate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ fen: fenBefore, move: uci }),
-    });
-    if (!r.ok) throw new Error(`engine error (${r.status})`);
-    res = await r.json();
-  } catch (err) {
+    res = await postJson("/api/evaluate", { fen: fenBefore, move: uci });
+  } catch (_) {
     // Never leave the verdict stuck on "Evaluating…": surface the failure so the user
     // can retry instead of thinking the board froze.
     exploreVerdict = { error: true };
@@ -819,7 +801,7 @@ function renderMistakeList() {
 
 async function selectMistake(i) {
   const myGen = chatGen;
-  const pos = await fetch(`/api/position/${i}`).then((r) => r.json());
+  const pos = await getJson(`/api/position/${i}`);
   if (myGen !== chatGen) return; // a different game opened while we were fetching
   if (pos.error) return;
   currentMistake = i;
@@ -917,45 +899,11 @@ function updateNav() {
 }
 
 // --- chat ("why?") -------------------------------------------------------
-const escapeHtml = (s) =>
-  s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
-
 // The tactical motifs among a puzzle's themes (fork, pin...), without tags like "middlegame". Falls back
 // to the raw themes when nothing tactical is tagged.
 function motifThemes(themes) {
   const t = (themes || []).filter((x) => x && !puzzleConfigCache?.non_motif_themes?.includes(x) && !/^mateIn\d/.test(x));
   return t.length ? t : (themes || []).filter((x) => x && !/^mateIn\d/.test(x));
-}
-
-// Minimal, safe markdown → HTML: escape first, then bold / italic / code / lists / paragraphs.
-function renderMarkdown(text) {
-  const lines = escapeHtml(text).split("\n");
-  let html = "";
-  let inList = false;
-  const inline = (s) =>
-    s
-      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-      .replace(/`([^`]+)`/g, "<code>$1</code>")
-      .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
-  for (const raw of lines) {
-    const line = raw.trim();
-    const li = line.match(/^[-*]\s+(.*)/);
-    if (li) {
-      if (!inList) {
-        html += "<ul>";
-        inList = true;
-      }
-      html += `<li>${inline(li[1])}</li>`;
-    } else {
-      if (inList) {
-        html += "</ul>";
-        inList = false;
-      }
-      if (line) html += `<p>${inline(line)}</p>`;
-    }
-  }
-  if (inList) html += "</ul>";
-  return html || "<p></p>";
 }
 
 function addChatMsg(cls, text) {
@@ -976,7 +924,7 @@ async function restoreChat() {
   const myGen = chatGen;
   let hist;
   try {
-    hist = await fetch("/api/chat-history").then((r) => r.json());
+    hist = await getJson("/api/chat-history");
   } catch (_) {
     return;
   }
@@ -1003,18 +951,14 @@ async function sendChat(ev) {
   const sentFor = chatGen;
   const pending = addChatMsg("bot pending", "Checking the position…");
   try {
-    const res = await fetch("/api/chat", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        question: q,
-        fen: chess.fen(), // the exact board on screen → "what should I do here?"
-        last_move: chatMove, // the move in question → "why is this bad?"
-        move_fen: chatFen, // the position that move was played from
-        session_id: chatSession,
-        use_profile: personalizeHistory, // personalize with cross-game history (Settings toggle)
-      }),
-    }).then((r) => r.json());
+    const res = await postJson("/api/chat", {
+      question: q,
+      fen: chess.fen(), // the exact board on screen → "what should I do here?"
+      last_move: chatMove, // the move in question → "why is this bad?"
+      move_fen: chatFen, // the position that move was played from
+      session_id: chatSession,
+      use_profile: personalizeHistory, // personalize with cross-game history (Settings toggle)
+    });
     pending.remove();
     if (chatGen !== sentFor) return;
     if (res.error) {
@@ -1159,11 +1103,7 @@ async function fetchCoachAI(force = false) {
   setCoachAI("pending");
   let res;
   try {
-    res = await fetch("/api/coach", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ force: !!force }),
-    }).then((r) => r.json());
+    res = await postJson("/api/coach", { force: !!force });
   } catch (_) {
     if (tok === coachAiToken) { setCoachAI("error", "Couldn't reach the summary service."); showCoachButton(true); }
     return;
@@ -1200,12 +1140,12 @@ async function loadAll() {
   try {
     if (!sessionStorage.getItem("chessAppSession")) {
       sessionStorage.setItem("chessAppSession", "1");
-      await fetch("/api/chat-reset", { method: "POST" }).catch(() => {});
+      await postJson("/api/chat-reset").catch(() => {});
     }
   } catch (_) {}
   // Identity + app-mode come from the server (settings-backed), so one source of truth.
   try {
-    const cfg = await fetch("/api/app-config").then((r) => r.json());
+    const cfg = await getJson("/api/app-config");
     appMode = !!cfg.app_mode;
     appUsername = (cfg.lichess_username || "").trim();
     chesscomUsername = (cfg.chesscom_username || "").trim();
@@ -1220,7 +1160,7 @@ async function loadAll() {
   // forget) so we know before touching the board whether to resume puzzle mode after a reload.
   let wantPuzzle = false;
   try {
-    const cfg = await fetch("/api/puzzle/config").then((r) => r.json());
+    const cfg = await getJson("/api/puzzle/config");
     if (cfg && cfg.enabled) {
       puzzleConfigCache = cfg;
       $("mode-switch").hidden = false;
@@ -1234,7 +1174,7 @@ async function loadAll() {
   // If the user opens a game while this startup load is still in flight (beginProvisional bumps
   // chatGen), abandon it — otherwise the stale session/timeline would clobber the new game's state.
   const myGen = chatGen;
-  const session = await fetch("/api/session").then((r) => r.json());
+  const session = await getJson("/api/session");
   if (myGen !== chatGen) return;
   if (session.empty) {
     if (wantPuzzle) {
@@ -1250,7 +1190,7 @@ async function loadAll() {
   }
   applySession(session);
   if (appMode) refreshLibrary();
-  const tl = await fetch("/api/timeline").then((r) => r.json());
+  const tl = await getJson("/api/timeline");
   if (myGen !== chatGen) return;
   applyTimeline(tl);
   // Skip the analysis board navigation when we're about to resume puzzle mode (it would clobber the
@@ -1272,7 +1212,7 @@ async function checkSetup() {
   if (!banner) return;
   let checks;
   try {
-    checks = (await fetch("/api/doctor").then((r) => r.json())).checks || {};
+    checks = (await getJson("/api/doctor")).checks || {};
   } catch (_) {
     return;
   }
@@ -1325,7 +1265,7 @@ function showArchFixBanner(banner) {
     fix.textContent = "Downloading…";
     let res;
     try {
-      res = await fetch("/api/fix-stockfish-arch", { method: "POST" }).then((r) => r.json());
+      res = await postJson("/api/fix-stockfish-arch");
     } catch (_) {
       res = null;
     }
@@ -1373,7 +1313,7 @@ async function checkOnline() {
   if (sessionStorage.getItem("hideOfflineBanner") === "1") return;
   let info;
   try {
-    info = await fetch("/api/connectivity").then((r) => r.json());
+    info = await getJson("/api/connectivity");
   } catch (_) {
     return; // can't even reach our own server — leave it to the page-load failure to be visible
   }
@@ -1410,7 +1350,7 @@ async function checkUpdates() {
   if (!banner) return;
   let info;
   try {
-    info = await fetch("/api/update-check").then((r) => r.json());
+    info = await getJson("/api/update-check");
   } catch (_) {
     return;
   }
@@ -1484,11 +1424,7 @@ function showAppUpdateGuide(banner, info) {
 //     since `uv run` syncs the environment on the next start.
 async function requestUpdateApply() {
   try {
-    const res = await fetch("/api/apply-update", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(appMode ? {} : { now: true }),
-    }).then((r) => r.json());
+    const res = await postJson("/api/apply-update", appMode ? {} : { now: true });
     return res || { ok: false };
   } catch (_) {
     return { ok: false, error: "Couldn't reach the server." };
@@ -1541,7 +1477,7 @@ async function checkUpdateFromSettings() {
   detail.textContent = "";
   let info;
   try {
-    info = await fetch("/api/update-check?force=1").then((r) => r.json());
+    info = await getJson("/api/update-check?force=1");
   } catch (_) {
     info = null;
   }
@@ -1624,12 +1560,8 @@ let refreshInFlight = null;
 const sourceNames = { chesscom: "Chess.com", lichess: "Lichess", pgn: "PGN" };
 
 async function syncSource(source, count) {
-  const res = await fetch("/api/sync/" + source, {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ max: count }),
-  });
-  const result = await res.json();
-  if (!res.ok || result.error) throw new Error(result.error || "Sync unavailable");
+  const result = await postJson("/api/sync/" + source, { max: count });
+  if (result.error) throw new Error(result.error);
   if (source === "chesscom" && result.new_games) clearChesscomHint();
   return result;
 }
@@ -1699,7 +1631,7 @@ async function autoOpenLatestChesscom(username) {
   const q = new URLSearchParams({ username, max: "1" });
   let data;
   try {
-    data = await fetch("/api/chesscom/games?" + q.toString()).then((r) => r.json());
+    data = await getJson("/api/chesscom/games?" + q.toString());
   } catch (_) {
     $("game-meta").textContent = "Could not reach Chess.com — pick a game from the Games panel.";
     return;
@@ -1721,11 +1653,7 @@ async function saveIdentity(lichess, chesscom) {
   chesscomUsername = (chesscom || "").trim();
   if (appUsername) $("lichess-user").placeholder = appUsername;
   try {
-    await fetch("/api/settings", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username: appUsername, chesscom_username: chesscomUsername }),
-    });
+    await postJson("/api/settings", { username: appUsername, chesscom_username: chesscomUsername });
   } catch (_) {}
 }
 
@@ -1734,11 +1662,7 @@ async function saveUsername(username) {
   appUsername = (username || "").trim();
   if (appUsername) $("lichess-user").placeholder = appUsername;
   try {
-    await fetch("/api/settings", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username: appUsername }),
-    });
+    await postJson("/api/settings", { username: appUsername });
   } catch (_) {}
 }
 
@@ -1755,7 +1679,7 @@ async function autoOpenLatest(username) {
   const q = new URLSearchParams({ username, max: "1" });
   let data;
   try {
-    data = await fetch("/api/lichess/games?" + q.toString()).then((r) => r.json());
+    data = await getJson("/api/lichess/games?" + q.toString());
   } catch (_) {
     $("game-meta").textContent = "Could not reach Lichess — pick a game from the Games panel.";
     return;
@@ -1945,11 +1869,7 @@ async function openGame(pgn, side, source = "pgn", saved = true) {
   // is already "ready", so we skip polling and render immediately.
   let st = null;
   try {
-    st = await fetch("/api/analyze", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ pgn, player: side || "auto", source, saved }),
-    }).then((r) => r.json());
+    st = await postJson("/api/analyze", { pgn, player: side || "auto", source, saved });
   } catch (_) {}
   if (!st || (st.error && st.status !== "error")) { onAnalysisError(st?.error || "Could not open game."); return; }
   followReview(st);
@@ -1966,11 +1886,7 @@ function followReview(st) {
 async function openBatch(pgnText, side, username) {
   let res;
   try {
-    res = await fetch("/api/analyze-batch", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ pgn: pgnText, player: side || "auto", username: username || "" }),
-    }).then((r) => r.json());
+    res = await postJson("/api/analyze-batch", { pgn: pgnText, player: side || "auto", username: username || "" });
   } catch (_) {
     $("history-status").textContent = "Could not start analysis.";
     return;
@@ -1991,7 +1907,7 @@ function startPolling() {
   const timer = pollTimer = setInterval(async () => {
     let st;
     try {
-      st = await fetch("/api/analysis-status").then((r) => r.json());
+      st = await getJson("/api/analysis-status");
     } catch (_) {
       return;
     }
@@ -2013,8 +1929,8 @@ function stopPolling() {
 }
 
 async function onAnalysisReady() {
-  const session = await fetch("/api/session").then((r) => r.json());
-  const tl = await fetch("/api/timeline").then((r) => r.json());
+  const session = await getJson("/api/session");
+  const tl = await getJson("/api/timeline");
   // Where the user navigated during phase 1, or while the above loaded — only meaningful if a
   // provisional timeline existed for THIS game (when the PGN couldn't be replayed client-side,
   // `cur` is a stale index from the previous game and would land on an arbitrary move).
@@ -2068,7 +1984,7 @@ async function loadHistory(doneMsg, { resetPaging = false, polling = false } = {
   const generation = ++historyGeneration;
   let data;
   try {
-    data = await fetch("/api/history").then((r) => r.json());
+    data = await getJson("/api/history");
   } catch (_) {
     if (generation !== historyGeneration) return;
     if (historyMode === "normal") $("history-status").textContent = "Could not load history.";
@@ -2162,7 +2078,7 @@ async function loadSource(source, username, force = false) {
       await loadHistory();
     } else {
       const query = new URLSearchParams({username: who, max: String(count)});
-      data = await fetch(`/api/${source}/games?${query}`).then(r => r.json());
+      data = await getJson(`/api/${source}/games?${query}`);
     }
   } catch (e) {
     data = {error: e.message || `Could not reach ${name}.`};
@@ -2330,7 +2246,7 @@ async function loadInsights() {
   if (!body) return;
   let data;
   try {
-    data = await fetch(`/api/insights?days=${insightsDays}`).then((r) => r.json());
+    data = await getJson(`/api/insights?days=${insightsDays}`);
   } catch (_) {
     body.innerHTML = `<p class="muted">Could not load insights.</p>`;
     return;
@@ -2610,7 +2526,7 @@ async function openSettings() {
   $("settings-status").textContent = "";
   let data;
   try {
-    data = await fetch("/api/settings").then((r) => r.json());
+    data = await getJson("/api/settings");
   } catch (_) {
     $("settings-status").textContent = "Could not load settings.";
     $("settings").hidden = false;
@@ -2684,7 +2600,7 @@ async function detectOllama() {
   let data;
   try {
     const q = url ? `?url=${encodeURIComponent(url)}` : "";
-    data = await fetch(`/api/ollama/models${q}`).then((r) => r.json());
+    data = await getJson(`/api/ollama/models${q}`);
   } catch (_) {
     status.textContent = "Could not reach the server.";
     return;
@@ -2732,11 +2648,7 @@ async function saveSettings(e) {
   if (lanChanged) patch.web_host = $("set-lan-access").checked ? "0.0.0.0" : "127.0.0.1";
   let res;
   try {
-    res = await fetch("/api/settings", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(patch),
-    }).then((r) => r.json());
+    res = await postJson("/api/settings", patch);
   } catch (_) {
     $("settings-status").textContent = "Could not save settings.";
     return;
@@ -2777,7 +2689,7 @@ async function saveSettings(e) {
 async function refreshReport() {
   if (analyzing || reviewFailed || !timeline.length || !gameReport) return;
   const generation = chatGen;
-  const session = await fetch("/api/session").then((r) => r.json()).catch(() => null);
+  const session = await getJson("/api/session").catch(() => null);
   if (!session || session.empty || generation !== chatGen) return;
   gameReport = session;
   renderReport(gameReport, timeline, jumpToClass);
@@ -3329,7 +3241,7 @@ async function setPuzzleMode(on, opts = {}) {
     bestArrows = [];
     loadPuzzleResults();
     if (!puzzleConfigCache) {
-      puzzleConfigCache = await fetch("/api/puzzle/config").then((r) => r.json()).catch(() => null);
+      puzzleConfigCache = await getJson("/api/puzzle/config").catch(() => null);
     }
     // "From your games" needs the engine (it validates moves live); disable the segment otherwise.
     const hasEngine = !!(puzzleConfigCache && puzzleConfigCache.has_engine);
@@ -3385,7 +3297,7 @@ async function resumeCurrentPuzzle() {
   const myGen = ++puzzleGen;
   let cur;
   try {
-    cur = await fetch("/api/puzzle/current").then((r) => r.json());
+    cur = await getJson("/api/puzzle/current");
   } catch (_) {
     return false;
   }
@@ -3452,7 +3364,7 @@ async function loadNextPuzzle(opts = {}) {
   if (puzzleWeakness && src === "lichess") q.set("weakness", "1");
   let p;
   try {
-    p = await fetch("/api/puzzle/next?" + q.toString()).then((r) => r.json());
+    p = await getJson("/api/puzzle/next?" + q.toString());
   } catch (_) {
     if (myGen === puzzleGen) puzzleBusy = false;
     pzStatus("Couldn't load a puzzle.");
@@ -3572,18 +3484,14 @@ async function sendPuzzleChat(ev) {
   const moveInQuestion =
     puzzleData.source === "your_games" ? puzzleData.played_uci : puzzleData._yourMove || null;
   try {
-    const res = await fetch("/api/chat", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        question: q,
-        fen: puzzleChatFen || puzzleData.solve_fen || puzzleData.fen || null,
-        last_move: moveInQuestion,
-        puzzle: true,
-        session_id: puzzleChatSession,
-        use_profile: personalizeHistory,
-      }),
-    }).then((r) => r.json());
+    const res = await postJson("/api/chat", {
+      question: q,
+      fen: puzzleChatFen || puzzleData.solve_fen || puzzleData.fen || null,
+      last_move: moveInQuestion,
+      puzzle: true,
+      session_id: puzzleChatSession,
+      use_profile: personalizeHistory,
+    });
     pending.remove();
     if (res.error) {
       pzChatMsg("bot err", res.error);
@@ -3620,11 +3528,7 @@ async function onPuzzleMove(orig, dest) {
 
   let res;
   try {
-    res = await fetch("/api/puzzle/move", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: puzzleData.id, uci }),
-    }).then((r) => r.json());
+    res = await postJson("/api/puzzle/move", { id: puzzleData.id, uci });
   } catch (_) {
     if (myGen !== puzzleGen) return;
     chess.undo();
@@ -3814,7 +3718,7 @@ async function startStorm() {
   pzStatus("");
   let view;
   try {
-    view = await fetch("/api/puzzle/storm/start", { method: "POST" }).then((r) => r.json());
+    view = await postJson("/api/puzzle/storm/start");
   } catch (_) {
     pzStatus("Couldn't start storm.");
     btn.hidden = false;
@@ -3859,7 +3763,7 @@ async function stormTimeUp() {
   if (!stormRunning) return;
   let view;
   try {
-    view = await fetch("/api/puzzle/storm/next").then((r) => r.json());
+    view = await getJson("/api/puzzle/storm/next");
   } catch (_) {
     view = { ended: true, score: stormScore };
   }
@@ -3927,7 +3831,7 @@ function setStormSide(color) {
 async function stormServeNext() {
   let view;
   try {
-    view = await fetch("/api/puzzle/storm/next").then((r) => r.json());
+    view = await getJson("/api/puzzle/storm/next");
   } catch (_) {
     pzStatus("Couldn't load the next puzzle.");
     return;
@@ -3960,11 +3864,7 @@ async function onStormMove(orig, dest) {
 
   let res;
   try {
-    res = await fetch("/api/puzzle/storm/move", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ uci }),
-    }).then((r) => r.json());
+    res = await postJson("/api/puzzle/storm/move", { uci });
   } catch (_) {
     if (myGen !== stormGen) return;
     chess.undo();
@@ -4050,8 +3950,7 @@ function finishStorm(view) {
   if (view && Array.isArray(view.log)) {
     populateStormReview(view.log);
   } else {
-    fetch("/api/puzzle/storm/review")
-      .then((r) => r.json())
+    getJson("/api/puzzle/storm/review")
       .then((d) => populateStormReview((d && d.log) || []))
       .catch(() => populateStormReview([]));
   }
@@ -4174,7 +4073,7 @@ async function startSolutionPlayback({ id, yourMove = null, solved = true, anima
     if (!id) return;
     let sol;
     try {
-      sol = await fetch("/api/puzzle/solution?id=" + encodeURIComponent(id)).then((r) => r.json());
+      sol = await getJson("/api/puzzle/solution?id=" + encodeURIComponent(id));
     } catch (_) {
       return; // no solution available (e.g. a mistake puzzle) -> the card still works, just no playback
     }
@@ -4295,7 +4194,7 @@ async function summarizeStormRun() {
   out.innerHTML = '<p class="muted">Reviewing your run…</p>';
   let res;
   try {
-    res = await fetch("/api/puzzle/storm/summary", { method: "POST" }).then((r) => r.json());
+    res = await postJson("/api/puzzle/storm/summary");
   } catch (_) {
     out.innerHTML = '<p class="muted">Summary failed — try again.</p>';
     btn.disabled = false;
@@ -4309,7 +4208,7 @@ async function summarizeStormRun() {
 function endStormRun({ abandon } = {}) {
   stopStormClock();
   if (stormRunning && abandon) {
-    fetch("/api/puzzle/storm/end", { method: "POST" }).catch(() => {});
+    postJson("/api/puzzle/storm/end").catch(() => {});
   }
   stormRunning = false;
   stormBusy = false;
@@ -4336,7 +4235,7 @@ function renderPuzzleBadge(p) {
 async function replayMistake(p) {
   let row = null;
   try {
-    const { games } = await fetch("/api/history").then((r) => r.json());
+    const { games } = await getJson("/api/history");
     row = games.find(
       (r) => r.game_id === p.game_id && r.reviewed_side === p.reviewed_side && r.has_pgn && r.pgn
     );
@@ -4542,7 +4441,7 @@ async function loadPuzzleStatCard() {
   if (!card) return;
   let st;
   try {
-    st = await fetch("/api/puzzle/state").then((r) => r.json());
+    st = await getJson("/api/puzzle/state");
   } catch (_) {
     return;
   }
@@ -4583,11 +4482,7 @@ async function puzzleShowSolution() {
   renderPuzzleBoard(false);
   let res;
   try {
-    res = await fetch("/api/puzzle/giveup", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: puzzleData.id }),
-    }).then((r) => r.json());
+    res = await postJson("/api/puzzle/giveup", { id: puzzleData.id });
   } catch (_) {
     if (myGen !== puzzleGen) return;
     puzzleBusy = false;
@@ -4623,15 +4518,11 @@ async function puzzleExplain() {
   out.innerHTML = '<p class="muted">Analyzing the position…</p>';
   let res;
   try {
-    res = await fetch("/api/puzzle/explain", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        id: puzzleData.id,
-        outcome: puzzleData._outcome,
-        your_move: puzzleData._yourMove,
-      }),
-    }).then((r) => r.json());
+    res = await postJson("/api/puzzle/explain", {
+      id: puzzleData.id,
+      outcome: puzzleData._outcome,
+      your_move: puzzleData._yourMove,
+    });
   } catch (_) {
     out.innerHTML = '<p class="muted">Explanation failed — try again.</p>';
     btn.disabled = false;
@@ -4653,11 +4544,7 @@ async function puzzleHint() {
   if (!puzzleData || puzzleDone) return;
   let res;
   try {
-    res = await fetch("/api/puzzle/hint", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: puzzleData.id }),
-    }).then((r) => r.json());
+    res = await postJson("/api/puzzle/hint", { id: puzzleData.id });
   } catch (_) {
     return;
   }
@@ -4751,7 +4638,7 @@ async function openPhonePop() {
   positionPhonePop();
   let st = null;
   try {
-    st = await fetch("/api/phone-access").then((r) => r.json());
+    st = await getJson("/api/phone-access");
   } catch (_) {}
   if (pop.hidden) return; // closed while we were checking
   await renderPhonePop(st);
@@ -4828,12 +4715,7 @@ async function turnOnPhoneAccess() {
   btn.textContent = "Turning on…";
   let ok = false;
   try {
-    const r = await fetch("/api/settings", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ web_host: "0.0.0.0" }),
-    });
-    ok = r.ok;
+    ok = !(await postJson("/api/settings", { web_host: "0.0.0.0" })).error;
   } catch (_) {}
   if (!ok) {
     btn.disabled = false;
@@ -4842,7 +4724,7 @@ async function turnOnPhoneAccess() {
   }
   let st = null;
   try {
-    st = await fetch("/api/phone-access").then((r) => r.json());
+    st = await getJson("/api/phone-access");
   } catch (_) {}
   await renderPhonePop(st);
   positionPhonePop();
@@ -4905,7 +4787,7 @@ function init() {
   $("check-coach").onclick = async () => {
     $("connection-state").textContent = "Checking…";
     try {
-      const result = await fetch("/api/settings").then(r => r.json());
+      const result = await getJson("/api/settings");
       codexStatus = result.codex || null;
       updateCodexStatus();
       await checkSetup();
