@@ -77,10 +77,11 @@ if ($LASTEXITCODE -ne 0) {
 Ok "Environment ready"
 Progress 70 "Environment ready"
 
-# 3) Stockfish - try winget/choco, else download the official static build. ------------
+# 3) Stockfish - reuse one, else try winget/choco, else download the official static build. ----
 Progress 72 "Setting up the chess engine (Stockfish)..."
-if (Get-Command stockfish -ErrorAction SilentlyContinue) {
-    Ok "Stockfish already installed"
+try { $SfPath = uv run python scripts/download_stockfish.py --find } catch { $SfPath = $null }
+if ($SfPath) {
+    Ok "Stockfish already installed ($SfPath)"
 } else {
     Info "Installing Stockfish engine..."
     # Wrapped so a package-manager failure (which throws under PowerShell 7's native-command

@@ -1,4 +1,4 @@
-"""Checksum pinning for the Stockfish downloader (scripts/download_stockfish.py)."""
+"""Checksum pinning and engine reuse in the Stockfish downloader (scripts/download_stockfish.py)."""
 from __future__ import annotations
 
 import hashlib
@@ -52,3 +52,34 @@ def test_load_checksums_parses_sha256sum_format(tmp_path):
     f = tmp_path / "sums.txt"
     f.write_text("# comment\n\n" + "a" * 64 + "  one.tar\n" + "B" * 64 + "  *two.zip\n")
     assert dl._load_checksums(str(f)) == {"one.tar": "a" * 64, "two.zip": "b" * 64}
+
+
+@pytest.mark.parametrize("where", ["common folder", "earlier download"])
+def test_an_engine_the_app_would_find_is_reused(tmp_path, monkeypatch, capsys, where):
+    managed, common = str(tmp_path / "managed"), str(tmp_path / "common")
+    engine = common if where == "common folder" else managed
+    monkeypatch.delenv("STOCKFISH_PATH", raising=False)
+    monkeypatch.setattr(dl.shutil, "which", lambda name: None)
+    monkeypatch.setattr(dl.config, "_COMMON_STOCKFISH_PATHS", [common])
+    monkeypatch.setattr(dl.config, "_managed_stockfish_path", lambda: managed)
+    monkeypatch.setattr(dl, "_runs_uci", lambda path: True)
+    monkeypatch.setattr(dl.sys, "argv", ["download_stockfish.py", "--find"])
+
+    monkeypatch.setattr(dl.config, "STOCKFISH_PATH", dl.config._resolve_stockfish())
+    assert dl.main() == 1 and capsys.readouterr().out == ""
+
+    with open(engine, "w"):
+        pass
+    dl.os.chmod(engine, 0o755)
+    monkeypatch.setattr(dl.config, "STOCKFISH_PATH", dl.config._resolve_stockfish())
+    assert dl.main() == 0 and capsys.readouterr().out == engine + "\n"
+
+
+def test_a_cut_short_download_is_not_reused(tmp_path, monkeypatch):
+    partial = tmp_path / "stockfish"
+    partial.write_text("")
+    partial.chmod(0o755)
+    monkeypatch.setattr(dl.config, "STOCKFISH_PATH", str(partial))
+    monkeypatch.setattr(dl.config, "_managed_stockfish_path", lambda: str(partial))
+    monkeypatch.setattr(dl.sys, "argv", ["download_stockfish.py", "--find"])
+    assert dl.main() == 1
