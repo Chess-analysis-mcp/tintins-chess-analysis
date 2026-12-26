@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { getJson, postJson } from "../../frontend/api.js";
+import { countGames, readPgn } from "../../frontend/pgn.js";
 import * as preferences from "../../frontend/preferences.js";
 import { evaluation, playedLabel } from "../../frontend/review.js";
 import { escapeHtml, renderMarkdown } from "../../frontend/util.js";
@@ -60,4 +61,20 @@ test("the year of a game appears only when it isn't this one", () => {
   assert.doesNotMatch(playedLabel("2025-10-13", now), /2025/);
   assert.match(playedLabel("2024-10-13", now), /2024/);
   assert.equal(playedLabel("????.??.??", now), "????.??.??");
+});
+
+test("a PGN can be stepped through before the server has seen it", () => {
+  const game = readPgn('[White "tester"]\n[Black "Rival"]\n[Link "https://www.chess.com/game/1"]\n\n1. e4 {[%clk 0:05]} e5 2. Ke2 *');
+  assert.deepEqual([game.white, game.black, game.url], ["tester", "Rival", "https://www.chess.com/game/1"]);
+  assert.deepEqual(game.nodes.map((n) => [n.node, n.move_number, n.color, n.move_uci]),
+    [[0, 1, "white", "e2e4"], [1, 1, "black", "e7e5"], [2, 2, "white", "e1e2"], [3, undefined, "black", undefined]]);
+  assert.match(game.nodes[0].fen, /^rnbqkbnr\/pppppppp\/8/);
+  assert.match(game.nodes[3].fen, /PPPPKPPP\/RNBQ1BNR b/);
+  assert.deepEqual(readPgn("1. Ke4 not a game"), { nodes: [] });
+});
+
+test("the games in a PGN file are counted by their tag sections", () => {
+  assert.equal(countGames("1. e4 e5"), 1);
+  assert.equal(countGames('[White "a"]\n[Black "b"]\n\n1. e4 *\n'), 1);
+  assert.equal(countGames('[White "a"]\r\n\r\n1. e4 *\r\n\r\n[White "b"]\r\n\r\n1. d4 *'), 2);
 });

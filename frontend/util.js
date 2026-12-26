@@ -1,6 +1,35 @@
 // Small helpers every part of the page uses.
 export const $ = (id) => document.getElementById(id);
 export const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+export const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+// Make a list row work like a button, for the mouse and the keyboard. A click with the mouse gives up
+// the focus, so that Space means "next move" again.
+export function asButton(row, action) {
+  row.tabIndex = 0;
+  row.setAttribute("role", "button");
+  row.onclick = (event) => {
+    if (event.detail) row.blur();
+    action();
+  };
+  row.onkeydown = (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    event.stopPropagation();
+    row.click();
+  };
+}
+
+// Add a line to a conversation. Only the coach's answers ("bot") are Markdown.
+export function addMessage(box, cls, text) {
+  const line = document.createElement("div");
+  line.className = `chat-msg ${cls}`;
+  if (cls === "bot") line.innerHTML = renderMarkdown(text);
+  else line.textContent = text;
+  box.appendChild(line);
+  box.scrollTop = box.scrollHeight;
+  return line;
+}
 
 // Safe inside text and inside a quoted attribute.
 export const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) =>
