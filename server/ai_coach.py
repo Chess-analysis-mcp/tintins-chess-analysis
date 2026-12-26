@@ -15,6 +15,7 @@ from server.core import codex_cli
 from server.core import history
 from server.core import lines
 from server.core import local_llm
+from server.core import puzzles
 from server.core import session as session_mod
 from server.core.evaluation import time_control_clock
 
@@ -1048,7 +1049,7 @@ def explain_puzzle(
 
     Returns `{answer, session_id}`; the `session_id` threads a follow-up chat onto the explanation.
 
-    Two prompt variants by `outcome` ("solved_first_try"/"solved_with_hints" vs "failed"). When the
+    Two prompt variants by `outcome` (solved, one way or another, vs "failed"). When the
     player's tried moves are known they're engine-grounded in the facts and the coach is told to
     address them by name. A `source="your_games"` mistake puzzle instead uses the game-analysis
     framing (`_mistake_facts`/`_mistake_role`). Raises ai.ChatError.
@@ -1068,29 +1069,12 @@ def explain_puzzle(
     return ai.chat(prompt)
 
 
-# Lichess puzzle "themes" that describe a puzzle's length/format/phase/outcome rather than a tactical
-# MOTIF. Filtered out of the run recap so the coach names real weaknesses (fork/pin/…) and isn't
-# swamped by tags like "middlegame" or "crushing" that ride on nearly every puzzle. `motifThemes()`
-# in main.js mirrors this set for the review-row labels.
-_STORM_NON_MOTIF_THEMES = {
-    # length / format
-    "oneMove", "short", "long", "veryLong",
-    # provenance / rating meta
-    "master", "masterVsMaster", "superGM",
-    # game phase
-    "opening", "middlegame", "endgame",
-    "rookEndgame", "bishopEndgame", "knightEndgame", "pawnEndgame", "queenEndgame", "queenRookEndgame",
-    # evaluation outcome (not a motif)
-    "crushing", "advantage", "equality", "mate",
-}
-
-
 def _storm_motif_counts(entries: list[dict]) -> list[tuple[str, int]]:
     """Frequency of real tactical motifs across the given puzzles, most-missed first (ties by name)."""
     counts: dict[str, int] = {}
     for e in entries:
         for t in e.get("themes", []) or []:
-            if t and t not in _STORM_NON_MOTIF_THEMES and not t.startswith("mateIn"):
+            if puzzles.is_trainable_theme(t) and not t.startswith("mateIn"):
                 counts[t] = counts.get(t, 0) + 1
     return sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
 

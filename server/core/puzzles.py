@@ -45,17 +45,18 @@ _MIN_PUZZLE_ATTEMPTS = 10  # total puzzle attempts before in-app theme stats dri
 # puzzle's length ("oneMove"), where it came from ("master"), the game phase, or the resulting eval
 # ("crushing"). Surfacing "master 0%" or "oneMove 0%" in the "Work on" card is noise — only real
 # tactical/mate motifs are actionable. Everything here is excluded from the weakness card + bias.
-_NON_MOTIF_THEMES: frozenset[str] = frozenset({
+NON_MOTIF_THEMES: frozenset[str] = frozenset({
     "oneMove", "short", "long", "veryLong",          # puzzle length
     "master", "masterVsMaster", "superGM",           # puzzle origin
     "opening", "middlegame", "endgame",              # game phase
+    "rookEndgame", "bishopEndgame", "knightEndgame", "pawnEndgame", "queenEndgame", "queenRookEndgame",
     "crushing", "advantage", "equality", "mate",     # resulting eval / generic goal
 })
 
 
 def is_trainable_theme(theme: str) -> bool:
     """Is this a real tactical/mate motif a player can drill, vs. a Lichess metadata tag?"""
-    return bool(theme) and theme not in _NON_MOTIF_THEMES
+    return bool(theme) and theme not in NON_MOTIF_THEMES
 
 
 def weak_theme_stats(by_theme: dict, *, min_seen: int = 4, max_rate: float = 0.7,
@@ -89,8 +90,14 @@ _MOTIF_TO_THEME: dict[str, Optional[str]] = {
 }
 
 
+def board_can_play(moves: list[str]) -> bool:
+    """The board always promotes to a queen, so it can't play a promotion to anything else."""
+    return all(len(m) < 5 or m[4] == "q" for m in moves)
+
+
 def _load_jsonl_gz(path: str) -> list[dict]:
-    """Parse a gzip-JSONL puzzle shard. Missing/corrupt -> [] (degrade); bad lines skipped."""
+    """Parse a gzip-JSONL puzzle shard. Missing/corrupt -> [] (degrade); bad lines are skipped, and so
+    are puzzles the solver couldn't finish on the board."""
     out: list[dict] = []
     try:
         with gzip.open(path, "rt", encoding="utf-8") as fh:
@@ -99,9 +106,11 @@ def _load_jsonl_gz(path: str) -> list[dict]:
                 if not line:
                     continue
                 try:
-                    out.append(json.loads(line))
+                    puzzle = json.loads(line)
                 except json.JSONDecodeError:
                     continue
+                if board_can_play(puzzle.get("moves", [])[1::2]):  # the solver's moves
+                    out.append(puzzle)
     except OSError:
         return []
     return out
