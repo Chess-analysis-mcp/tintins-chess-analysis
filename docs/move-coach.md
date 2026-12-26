@@ -10,10 +10,14 @@ The explanation checks the legal position before and after the move. It looks
 for checks, pins, attacks on multiple pieces, exposed material, defense, development,
 opened lines, passed pawns and castling. For errors it also replays the engine's
 reply and the recommended alternative. A same-square exchange calculation discounts
-immediate recaptures. A line illustrates a possible continuation. Only engine mate
+immediate recaptures. A piece is named as won only when the material gained is about its
+value. After a trade or a longer exchange, the note gives the overall gain instead. A line illustrates a possible continuation. Only engine mate
 scores are used to state a mate distance. Quiet positional judgments and combinations
 beyond the saved line can be difficult to express, so some notes describe a concrete
 board change without a claim about a long-term plan.
+
+The AI coach and the terminal don't use these notes. They get the engine facts directly:
+win chances, the better move and both lines.
 
 ## Brilliant moves
 
@@ -27,7 +31,9 @@ and its adjustments for player strength are unavailable.
   worth at least two pawns more than material just gained. A legal exchange search
   must leave at least one pawn invested. For an offer of a different piece, the
   played piece has to participate in the ensuing tactic.
-- Only candidates need a separate single-threaded depth-18 verification. Compare
+- Only candidates need a separate single-threaded depth-18 verification. Each search stops
+  after three million positions, so sharp positions can't hold up a review and every computer
+  reaches the same answer. Compare
   two root lines and check the position after the move independently. Accept the
   first choice or a second choice within 25 centipawns. Reject losing positions
   below −55 centipawns and positions with another win of at least +300. Below
@@ -71,14 +77,18 @@ The library writes imports to `library.sqlite3` in the data directory before
 starting Stockfish. Completed results still live in the existing history and
 analysis cache. Pending imports are excluded from coaching statistics. Opening
 another game leaves the account-sync worker running. A later sync can resume an
-interrupted import. To preserve an existing score, opening a game uses its saved
+interrupted import. A synced game that fails is tried once more, then waits in **My games**
+for you to retry it. If the library file is damaged, reviewed games still open and list as usual. To preserve an existing score, opening a game uses its saved
 review. Use **Reanalyze at current settings** to apply a changed depth.
 
 On launch, on return to the visible app and periodically while visible, the
-board refreshes linked accounts. Chess.com respects its auto-sync toggle and
-recent-game limit. The My games **Sync** button requests a refresh immediately.
-A linked source tab also saves its recent games when you load it with sync enabled.
-Searching someone else's username only browses their games until you open one.
+board refreshes linked accounts. **Automatically sync my games** and its recent-game
+limit apply to Chess.com and Lichess alike. The My games **Sync** button requests a
+refresh immediately, even with automatic sync off. Sync skips Chess960 and other variants.
+The Chess.com and Lichess tabs only list games until you open one.
+
+**My games** has one row per game, from your side when your username is known. Use
+**Review other side** in the report for the opponent's.
 A manual PGN needs no account. Source badges distinguish Chess.com, Lichess and
 PGN imports. Older reviews infer the platform from PGN headers.
 

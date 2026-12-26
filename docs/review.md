@@ -32,7 +32,15 @@ White. The bar's physical orientation follows the board.
 blends means. Its opening evaluations, move calibration and exact weights differ.
 This implementation is local and makes no call to an external grading service.
 
+A game drawn by repetition or the fifty-move rule ends at 50%. Earlier in a game, a draw
+that could merely be claimed is still judged by the engine. Standard chess and Chess960
+can be reviewed; other variants are refused.
+
 ## Estimated game rating
+
+This is off by default. Turn it on in **Settings → Coaching**. Treat it as a curiosity:
+over 34 games from one player rated around 1200, the estimates ranged from 200 to 2500 and
+missed the player's rating by about 430 points on average.
 
 We count choices separately for White and Black. Skip single legal moves, positions
 after a named opening move in the first 30 plies, and positions already outside
@@ -60,13 +68,18 @@ select its extracted binary in **Settings → Engine & AI → Stockfish path**.
 The stand-alone installer retains its original engine pins.
 
 The cache checks the scoring version, PGN, depth, engine path and timestamp, hash,
-threads and sensitivity. Reviews from before this scoring update have an older
-cache format. The first open can recompute them, which can change their scores.
-History retains the previous score until a new analysis is recorded. With the board closed, use the same data directory
-as the launcher and run `uv run python scripts/review_history.py` from the project
-root to rebuild existing reviews. This may take a while. It does not call an AI
-provider. The history log is append-only and a newer review supersedes the older
-one. Back up the data directory first if you want to retain old cached summaries.
+threads and sensitivity. A review saved before this scoring update is rescored from its
+saved win chances when you open it. That takes no engine time and keeps its AI summary,
+but the opponent's engine lines and **!!** marks only appear after **Reanalyze at current
+settings**. Reanalyzing keeps the AI summary too; its text may quote the old accuracy.
+
+**My games** keeps showing the previous score for games that have no saved review. Accuracy
+averages and "improving" or "slipping" trends use only scores from the current formula, so
+the update itself never looks like a change in form.
+
+To refresh everything at once, close the board and run
+`uv run python scripts/review_history.py` from the project root with the same data directory
+as the launcher. This may take a while. It does not call an AI provider.
 
 ## Verification
 

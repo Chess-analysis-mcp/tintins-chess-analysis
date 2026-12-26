@@ -9,8 +9,8 @@ was a mistake or what you should have played, and get a straight answer **in wor
 real **Stockfish** lines instead of guessed. Under the hood it reviews your game with the engine and
 finds exactly where you went wrong; the difference is it then explains it. Works with games from
 **anywhere** (Lichess, Chess.com, or any PGN you can paste). Both Lichess and Chess.com games can
-be fetched by username, your latest game auto-loads on launch, and new **Chess.com games sync
-automatically** into your history. Lichess players get a few extras. It runs two ways: from the **Claude Code
+be fetched by username, your latest game auto-loads on launch, and your new **games sync
+automatically** from both sites. Lichess players get a few extras. It runs two ways: from the **Claude Code
 terminal** (as an MCP server) and as an **interactive web board** that share one engine and one
 analysis, so they never disagree.
 
@@ -40,14 +40,14 @@ It has **two modes**, side by side in the same board:
 - **Full-game review** → an ordered list of your inaccuracies / mistakes / blunders with per-side
   accuracy, using Lichess-style win%-drop thresholds.
 - **Local move explanations.** Review tactical ideas, stronger alternatives and engine-checked
-  sacrifice highlights for both sides. Each game rating is an estimate based on move quality.
+  sacrifice highlights for both sides.
 - **Interactive board** (chessground): replay each mistake, try your own moves, free-explore down
   any line.
 - **Eval bar + Lichess-style win graph** that orient to the side you're reviewing (black-on-bottom
   when you played black). Click the graph or use ← / → to scrub the whole game.
 - **Move arrows:** gray = the move you played, green = engine best moves (live **multi-PV** with
   **progressive deepening**, thicker arrow = better move), red = the refutation of a move you try and yellow = threats (toggle **Threats** or press `t`) to show what the opponent is threatening to play next.
-- **Game library.** Save recent Chess.com and Lichess games and your PGNs. Opening a game keeps the background account sync running.
+- **Game library.** Save recent Chess.com and Lichess games and your PGNs. New games from your linked accounts are reviewed in the background (**⚙ Settings → Automatically sync my games** turns this off for both sites).
 - **Insights panel.** Recurring themes and stats aggregated across every analyzed game in a chosen
   period (today / past 7 days / past 30 days / all time). Insights include record, average accuracy, your most common mistake motifs, weakest phase, and most-played openings.
 - **In-browser AI coach (Snowie).** Ask about a move or a variation with Stockfish facts supplied to the model.
