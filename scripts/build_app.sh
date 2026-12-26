@@ -64,26 +64,14 @@ if [ -e "$APP" ]; then
 fi
 mkdir -p "$MACOS" "$RES" "$REPO_IN_APP"
 
-# 2) Copy the project in, excluding dev/local/generated junk. ---------------------------
-# We need: server/, frontend/, scripts/, pyproject.toml, uv.lock. We deliberately drop the
-# venv, git, caches, local data, and the dist dir we're writing into.
+# 2) Copy in what the app runs, leaving out anything git ignores (private notes, caches). ------
+# Uncommitted changes are included.
 info "Copying project into the bundle…"
-rsync -a \
-  --exclude '.git/' \
-  --exclude '.venv/' \
-  --exclude 'venv/' \
-  --exclude '.chess-review/' \
-  --exclude '.pytest_cache/' \
-  --exclude '.mypy_cache/' \
-  --exclude '.ruff_cache/' \
-  --exclude '__pycache__/' \
-  --exclude '*.py[cod]' \
-  --exclude '.DS_Store' \
-  --exclude '.claude/' \
-  --exclude 'dist/' \
-  --exclude 'node_modules/' \
-  --exclude "$APP_NAME.app/" \
-  "$REPO_ROOT"/ "$REPO_IN_APP"/
+git ls-files -z --cached --others --exclude-standard -- server frontend scripts pyproject.toml uv.lock LICENSE \
+  | while IFS= read -r -d '' FILE; do if [ -e "$FILE" ]; then printf '%s\0' "$FILE"; fi; done \
+  | rsync -a --from0 --files-from=- "$REPO_ROOT"/ "$REPO_IN_APP"/
+# The in-browser chat needs this one, but a local copy can hold a username and Lichess token.
+git show HEAD:.mcp.json > "$REPO_IN_APP/.mcp.json"
 ok "Project copied"
 
 # 3) Info.plist. -----------------------------------------------------------------------
