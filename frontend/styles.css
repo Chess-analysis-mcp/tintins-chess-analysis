@@ -143,7 +143,7 @@ header h1 { font-size: 23px; font-weight: 700; margin: 0; }
 .setup-banner.guide .sb-x { position: absolute; top: 8px; right: 10px; }
 .setup-banner .sb-steps { margin: 6px 0 2px; padding-left: 20px; }
 .setup-banner .sb-steps li { margin: 3px 0; }
-.setup-banner .sb-msg { flex: 1; }
+.setup-banner .sb-msg { flex: 1; overflow-wrap: anywhere; } /* a long path must not widen a phone page */
 .setup-banner a { color: var(--accent); font-weight: 600; }
 .setup-banner.err a { color: #ffb4b4; }
 .setup-banner code {
