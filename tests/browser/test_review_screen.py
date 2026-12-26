@@ -90,6 +90,21 @@ def test_opening_mistakes(opened):
     expect(page.locator("#explanation")).to_contain_text("queen")
 
 
+def test_space_after_opening_a_mistake(opened):
+    """Next move after a click. A row reached with the keyboard is still a button."""
+    opened.panel("Moves")
+    moments = opened.page.locator("#mistakes").get_by_role("button")
+    moments.filter(has_text="Nxe5").click()
+    opened.shows(game_at(KNIGHT_LOSS))
+    opened.page.keyboard.press("Space")
+    opened.shows(game_at(KNIGHT_LOSS + 1))
+    row = moments.filter(has_text="Qxf7+")
+    row.focus()
+    opened.page.keyboard.press("Space")
+    opened.shows(game_at(QUEEN_LOSS))
+    expect(row).to_be_focused()
+
+
 def test_next_and_previous_mistake(opened):
     following = opened.page.locator("#next-mistake")
     previous = opened.button("Previous mistake", exact=True)
