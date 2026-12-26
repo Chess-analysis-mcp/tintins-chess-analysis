@@ -202,3 +202,38 @@ def test_settings_saved_during_a_review_ask_for_one_summary(open_board, outside)
     board.review_ready(mistakes=2)
     expect(board.page.locator("#coach-ai")).to_contain_text("Develop your pieces first.")
     assert len(outside.ai_prompts) == 1
+
+
+@pytest.mark.parametrize("action", ["sync chesscom", "chesscom", "lichess", "sync"])
+def test_using_the_panel_before_the_settings_are_loaded(open_board, outside, action):
+    outside.lichess["tester"] = outside.chesscom["tester"] = [GAME]
+    board = open_board(env={"CHESS_CHESSCOM_USERNAME": "tester"}, wait=False)
+    late = LateReply(board, "**/api/app-config")
+    board.page.goto("/")
+    late.wait()
+    panel = board.games("My games" if action == "sync" else "Lichess" if action == "lichess" else "Chess.com")
+    if action == "sync chesscom":
+        panel.get_by_role("button", name="Sync new games").click()
+    if action == "sync":
+        panel.get_by_role("button", name="Sync", exact=True).click()
+    late.arrive()
+    expect(board.rows()).to_have_count(1)
+    expect(board.page.locator("#history-status")).not_to_contain_text("username")
+    if action == "lichess":
+        expect(panel.get_by_role("button", name="This is your account")).to_be_disabled()
+    board.rows().click()
+    board.review_ready(mistakes=2)
+    expect(board.page.locator("#player-bottom")).to_contain_text("tester")
+
+
+def test_the_page_works_without_its_settings(open_board, outside):
+    outside.lichess["tester"] = [GAME]
+    board = open_board(wait=False)
+    board.expect_error("/api/app-config")
+    board.page.route("**/api/app-config", lambda route: route.fulfill(status=500, body="Internal Server Error"))
+    board.page.goto("/")
+    panel = board.games("Lichess")
+    panel.locator("#lichess-user").fill("tester")
+    panel.get_by_role("button", name="Load", exact=True).click()
+    board.rows().click()
+    board.review_ready(mistakes=2)

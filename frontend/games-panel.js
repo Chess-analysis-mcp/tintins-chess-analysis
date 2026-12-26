@@ -4,7 +4,7 @@ import { getJson, postJson } from "./api.js";
 import { initInsights, loadInsights, showInsights } from "./insights.js";
 import { initOpenGame, openGame, openings } from "./open-game.js";
 import { countGames } from "./pgn.js";
-import { appMode, autoSync, historyEnabled, syncMax } from "./preferences.js";
+import { appMode, autoSync, historyEnabled, settingsLoaded, syncMax } from "./preferences.js";
 import { game, onScreen } from "./review-screen.js";
 import { historyCard } from "./review.js";
 import { $, asButton, escapeHtml } from "./util.js";
@@ -91,6 +91,7 @@ async function syncSite(key, count) {
 // Look for new games on every linked site. By itself (not `manual`) at most every 30 seconds, and only
 // if the user wants that. Never changes the open game.
 export async function refreshLibrary(manual = false) {
+  await settingsLoaded;
   if (syncing) return syncing;
   if (!historyEnabled || (!manual && Date.now() - lastSync < 30000)) return;
   const linked = autoSync || manual ? Object.keys(SITES).filter((key) => SITES[key].user) : [];
@@ -193,6 +194,7 @@ async function listSiteGames(key, sync = false) {
   const request = ++siteRequest;
   const site = SITES[key];
   $("history-list").replaceChildren();
+  await settingsLoaded;
   if (request !== siteRequest) return;
   const who = site.shown || site.user;
   if (!who) {
@@ -246,6 +248,7 @@ function reflectSetAsMe(who) {
 }
 
 async function setAsMe() {
+  await settingsLoaded; // or the reply would undo this
   const lichess = $("lichess-user").value.trim() || SITES.lichess.shown;
   if (!lichess) return;
   await linkAccounts({ lichess });
@@ -256,6 +259,7 @@ async function setAsMe() {
 }
 
 async function syncChesscom() {
+  await settingsLoaded;
   const { user } = SITES.chesscom;
   if (!user) return say("Set your chess.com username in ⚙ Settings first.");
   noteChesscomLookup();

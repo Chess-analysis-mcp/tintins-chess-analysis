@@ -1,7 +1,7 @@
 // The AI coach tab: questions about the open game, and the summary of it.
 import { getJson, postJson } from "./api.js";
 import { chess } from "./board.js";
-import { coachAiAuto, personalizeHistory } from "./preferences.js";
+import { coachAiAuto, personalizeHistory, settingsLoaded } from "./preferences.js";
 import { moveInQuestion, reviewStatus } from "./review-screen.js";
 import { $, addMessage, renderMarkdown } from "./util.js";
 
@@ -27,6 +27,7 @@ export async function showCoach(session) {
   restoreChat();
   if (session.coach_ai_text) return showSummary("ready", session.coach_ai_text);
   showSummary("hidden");
+  await settingsLoaded;
   if (gen === gameGen) offerSummary();
 }
 
@@ -107,6 +108,7 @@ async function ask(event) {
   $("chat-send").disabled = true;
   addMessage($("chat-messages"), "user", question);
   const pending = addMessage($("chat-messages"), "bot pending", "Checking the position…");
+  await settingsLoaded;
   const res = await postJson("/api/chat", {
     question, ...about, session_id: chatSession, use_profile: personalizeHistory,
   }).catch((error) => ({ error: "Request failed: " + error }));
