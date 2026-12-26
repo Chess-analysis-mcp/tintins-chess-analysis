@@ -10,6 +10,12 @@ import { $, sleep } from "./util.js";
 export let openings = 0;
 let onOpen, onEnd;
 
+// Goes up with every game asked for, which for an upload is before it opens. Requests can arrive in
+// the wrong order, so the server gets the number too and ignores all but the page's latest.
+export let requests = 0;
+const PAGE = String(Math.random());
+export const requestGame = (path, body) => postJson(path, { ...body, opening: [PAGE, ++requests] });
+
 // Review `side` ("white", "black" or "auto") of a game.
 //   source   where the game came from: chesscom, lichess or pgn
 //   saved    false to review it again although a review is saved
@@ -23,7 +29,7 @@ export async function openGame(pgn, side, { source = "pgn", saved = true, ply, s
   const { nodes, ...facts } = readPgn(pgn);
   showGame({ ...facts, pgn, player }, nodes);
 
-  let status = started || await postJson("/api/analyze", { pgn, player, source, saved }).catch(() => ({}));
+  let status = started || await requestGame("/api/analyze", { pgn, player, source, saved }).catch(() => ({}));
   if (!status.status) status = { ...status, status: "error", retryable: true };
   while (opening === openings && status.status !== "ready" && status.status !== "error") {
     showProgress(status);

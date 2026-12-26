@@ -2,7 +2,7 @@
 // accounts on those sites, which sync and "open my latest game" use.
 import { getJson, postJson } from "./api.js";
 import { initInsights, loadInsights, showInsights } from "./insights.js";
-import { initOpenGame, openGame, openings } from "./open-game.js";
+import { initOpenGame, openGame, requestGame, requests } from "./open-game.js";
 import { countGames } from "./pgn.js";
 import { appMode, autoSync, historyEnabled, settingsLoaded, syncMax } from "./preferences.js";
 import { game, onScreen } from "./review-screen.js";
@@ -59,8 +59,8 @@ export function askForAccount() {
 
 // Open the user's most recent game, unless they open one themselves first or go to the puzzles.
 export async function openLatestGame() {
-  const before = openings;
-  const overtaken = () => openings !== before || !onScreen;
+  const before = requests;
+  const overtaken = () => requests !== before || !onScreen;
   await refreshLibrary();
   if (overtaken()) return;
   const saved = myGames.find((row) => row.pgn &&
@@ -319,11 +319,11 @@ function analyzePasted(nothing) {
 
 // A file with several games: the server opens the first and reviews the others in the background.
 async function openUpload(pgn, player, username) {
-  const before = openings;
-  const reply = await postJson("/api/analyze-batch", { pgn, player, username }).catch(() => (
-    { error: "Could not start analysis." }));
+  const upload = requestGame("/api/analyze-batch", { pgn, player, username });
+  const request = requests;
+  const reply = await upload.catch(() => ({ error: "Could not start analysis." }));
   if (!reply.first_pgn) return say(reply.error || "No valid games found in that PGN.");
-  if (openings !== before) return refreshMyGames(); // the user went on to another game
+  if (request !== requests) return refreshMyGames(); // the user went on to another game
   openGame(reply.first_pgn, reply.first_side, { started: reply });
   showTab("normal");
   loadMyGames();

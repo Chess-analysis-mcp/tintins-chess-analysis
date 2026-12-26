@@ -381,3 +381,19 @@ def test_an_upload_is_reviewed_with_history_off(board, stockfish, monkeypatch):
     upload(board, A, B)
     all_done(board)
     assert stockfish.runs == 2 and saved_states(board) == {}
+
+
+def test_requests_that_arrive_in_the_wrong_order(board, stockfish):
+    """The last thing the user opened stays on the screen; the others are still reviewed."""
+    open_game(board, D, opening=["page", 3])
+    assert upload(board, A, B, opening=["page", 1])["first_side"] == "white"
+    open_game(board, C, opening=["page", 2], saved=False)
+    all_done(board)
+    assert on_screen(board)["pgn"] == D
+    assert saved_states(board) == dict.fromkeys("1234", "reviewed")
+    open_game(board, B, opening=["page", 4])
+    assert on_screen(board)["pgn"].strip() == B
+    open_game(board, C, opening=["the page after a reload", 1])
+    assert on_screen(board)["pgn"] == C
+    open_game(board, A)
+    assert on_screen(board)["pgn"].strip() == A

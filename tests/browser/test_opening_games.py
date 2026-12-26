@@ -119,6 +119,36 @@ def test_opening_a_game_while_an_upload_is_sent(board):
     expect(board.rows()).to_have_count(5)  # the upload is there all the same
 
 
+def test_an_upload_that_reaches_the_server_after_the_next_game(board):
+    late = []
+    board.page.route("**/api/analyze-batch", late.append)
+    board.paste("\n".join(small_games(3)))
+    board.eventually(lambda: late, bool, "the upload")
+    board.open_saved("Rival", mistakes=2)
+    with board.page.expect_response("**/api/analyze-batch"):
+        late[0].continue_()
+    board.games("My games")
+    expect(board.rows()).to_have_count(5)
+    board.eventually(lambda: board.app.get("/api/history")["pending"], 0, "games being reviewed")
+    assert {row["state"] for row in board.app.get("/api/history")["games"]} == {"reviewed"}
+    assert board.app.get("/api/session")["black"] == "Rival"
+    board.reload()
+    shows_rival(board, 0)
+
+
+def test_the_last_of_two_uploads_is_shown(board):
+    first = LateReply(board, "**/api/analyze-batch")
+    board.paste("\n".join(small_games(2)))
+    first.wait()
+    last = LateReply(board, "**/api/analyze-batch")
+    board.paste("\n".join([GAME, *small_games(2)]))
+    last.wait()
+    first.arrive()
+    last.arrive()
+    board.review_ready(mistakes=2)
+    shows_rival(board, 0)
+
+
 def test_opening_a_game_while_the_latest_one_is_looked_up(open_board, outside):
     outside.lichess["tester"] = [MATED]
     board = open_board(app_mode=True, env={"CHESS_HISTORY": "0"}, wait=False)

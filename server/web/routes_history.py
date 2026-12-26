@@ -30,6 +30,7 @@ class AnalyzeBody(BaseModel):
     saved: bool = False
     pgn: str
     player: str = "auto"
+    opening: tuple[str, int] | None = None  # the page that asks, and the number of its request
 
 
 class SyncBody(BaseModel):
@@ -41,6 +42,7 @@ class AnalyzeBatchBody(BaseModel):
     pgn: str
     player: str = "auto"
     username: str = ""  # the uploader's handle; blank -> auto-detect (handle common to all games)
+    opening: tuple[str, int] | None = None  # as in AnalyzeBody
 
 
 def _side_for(headers: dict, self_handle: str | None, player: str) -> str:
@@ -149,7 +151,7 @@ def post_analyze(body: AnalyzeBody) -> JSONResponse:
     if not (body.pgn or "").strip():
         return JSONResponse({"error": "No PGN provided."}, status_code=400)
     library.save([(body.pgn, "", body.player or "auto")], body.source)
-    return JSONResponse(jobs.start(body.pgn, player=body.player or "auto", saved=body.saved))
+    return JSONResponse(jobs.start(body.pgn, player=body.player or "auto", saved=body.saved, opening=body.opening))
 
 
 @router.post("/analyze-batch")
@@ -172,7 +174,8 @@ def post_analyze_batch(body: AnalyzeBatchBody) -> JSONResponse:
             pass
     library.save([(pgn, "", side) for pgn, side in zip(games, sides)], "pgn")
     # A reimport keeps the review it has, whatever its depth.
-    status = jobs.start(games[0], sides[0], saved=True, rest=list(zip(games, sides))[1:])
+    status = jobs.start(games[0], sides[0], saved=True, rest=list(zip(games, sides))[1:],
+                        opening=body.opening)
     return JSONResponse({**status, "first_pgn": games[0], "first_side": sides[0]})
 
 

@@ -62,6 +62,7 @@ def queue_reviews(rows):
         return len(_scheduled)
 
 
+_opening = ("", 0)  # the latest request for the screen: which page made it, and its number there
 _state: dict = {
     "status": "idle",
     "error": None,
@@ -81,9 +82,15 @@ def status() -> dict:
         return dict(_state)
 
 
-def _claim() -> int:
-    """Take the screen for a game the board just opened; anything older loses it."""
+def _claim(opening: tuple[str, int] | None) -> int | None:
+    """Take the screen for a game the board just opened; anything older loses it. None if the same
+    page already asked for a later game: requests can arrive in the wrong order."""
+    global _opening
     with _lock:
+        if opening:
+            if opening[0] == _opening[0] and opening[1] < _opening[1]:
+                return None
+            _opening = opening
         _state["token"] += 1
         _state.update(status="pending", error=None, retryable=True, game_id=None, done=0, total=0, eta_seconds=None)
         return _state["token"]
@@ -139,15 +146,20 @@ def _run(token: int, games: list[tuple[str, str]], saved: bool) -> None:
     _fail(token, failure)
 
 
-def start(pgn: str, player: str = "auto", *, saved: bool = False, rest: list[tuple[str, str]] = ()) -> dict:
+def start(pgn: str, player: str = "auto", *, saved: bool = False, rest: list[tuple[str, str]] = (),
+          opening: tuple[str, int] | None = None) -> dict:
     """Open a game on the board. Returns the new status.
 
     A saved review is shown before this returns; otherwise it is reviewed in the background.
     `rest` is the rest of an upload, as (pgn, side): queued, and shown if the games before fail.
+    `opening` is which page asks and the number of its request. If that is too late for the screen, all
+    the games are queued.
     """
-    token = _claim()
+    token = _claim(opening)
     queue_reviews([{"library_id": library.key(p), "pgn": p, "reviewed_side": side, "state": "saved"}
-                   for p, side in rest])
+                   for p, side in (rest if token else [(pgn, player), *rest])])
+    if token is None:
+        return status()
     sess = reviews.find(pgn, player, saved=saved)
     if sess is not None:
         _show(token, sess)
