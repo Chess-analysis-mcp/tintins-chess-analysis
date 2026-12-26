@@ -3,12 +3,14 @@
 The board polls `status()` while a review runs and meanwhile steps through the moves from a
 client-side PGN replay (see frontend `openGame`). `server.core.reviews` does the reviewing and saving.
 
-`token` orders every request for the screen, from the board or the terminal: the latest one wins. An
-older review still finishes and is saved, but never changes the screen. Synced games and the rest of an
+Every request for the screen, from the board or the terminal, gets a number: the latest one wins. A game
+opened on the board takes the screen at once, a terminal review when it is ready. An older review still
+finishes and is saved, but never changes the screen. Synced games and the rest of an
 upload wait in one queue, which never asks for the screen.
 """
 from __future__ import annotations
 
+import itertools
 import logging
 import queue
 import threading
@@ -62,13 +64,14 @@ def queue_reviews(rows):
         return len(_scheduled)
 
 
+_requests = itertools.count(1)
 _opening = ("", 0)  # the latest request for the screen: which page made it, and its number there
 _state: dict = {
     "status": "idle",
     "error": None,
     "retryable": True,  # False when this game can never be reviewed
     "game_id": None,
-    "token": 0,
+    "token": 0,  # the number of the request that has the screen
     # Progress of the in-flight sweep (one fixed-depth engine call per ply ⇒ roughly linear):
     "done": 0,  # positions evaluated so far
     "total": 0,  # positions to evaluate (plies + 1); 0 until the first report
@@ -91,9 +94,10 @@ def _claim(opening: tuple[str, int] | None) -> int | None:
             if opening[0] == _opening[0] and opening[1] < _opening[1]:
                 return None
             _opening = opening
-        _state["token"] += 1
-        _state.update(status="pending", error=None, retryable=True, game_id=None, done=0, total=0, eta_seconds=None)
-        return _state["token"]
+        token = next(_requests)
+        _state.update(token=token, status="pending", error=None, retryable=True, game_id=None,
+                      done=0, total=0, eta_seconds=None)
+        return token
 
 
 def _progress(token: int, done: int, total: int, eta: float | None) -> None:
@@ -104,31 +108,25 @@ def _progress(token: int, done: int, total: int, eta: float | None) -> None:
 
 def _show(token: int, sess) -> None:
     with _lock:
-        if token == _state["token"]:
+        if token >= _state["token"]:
             session_mod.set_session(sess)
-            _state.update(status="ready", error=None)
+            _state.update(token=token, status="ready", error=None)
 
 
 def _fail(token: int, exc: Exception) -> None:
-    """If the board is waiting, it shows the failed game now, so the previous one must not answer
-    for it (its report, AI summary or chat). Otherwise a failed terminal review changes nothing."""
+    """The board shows the failed game now, so the previous one must not answer for it (its report,
+    AI summary or chat)."""
     with _lock:
-        if token == _state["token"] and _state["status"] == "pending":
+        if token == _state["token"]:
             _state.update(status="error", error=str(exc), retryable=not isinstance(exc, UnsupportedGame))
             session_mod.clear_session()
 
 
 def review_now(pgn: str, player: str = "auto", **options):
     """Review a game for the terminal, wait for it and show it. `options` are those of
-    `reviews.review`. The board keeps showing its own game until this one is ready."""
-    with _lock:
-        _state["token"] += 1
-        token = _state["token"]
-    try:
-        sess = reviews.review(pgn, player, on_progress=partial(_progress, token), **options)
-    except Exception as exc:
-        _fail(token, exc)
-        raise
+    `reviews.review`. The board keeps showing its own game until this one is ready, or if it fails."""
+    token = next(_requests)
+    sess = reviews.review(pgn, player, **options)
     _show(token, sess)
     return sess
 

@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from server import ai_coach, config, mcp_server
-from server.core import brilliance, chat_store, engine, identity
+from server.core import brilliance, chat_store, engine, identity, reviews
 from server.core import session as session_mod
 from server.web import routes_history
 from server.web.app import create_app
@@ -206,6 +206,18 @@ def test_a_failed_terminal_review_leaves_the_open_game_alone(board, stockfish):
     assert board.get("/api/analysis-status").json()["status"] == "ready"
 
 
+def test_a_failed_terminal_review_leaves_a_game_still_being_reviewed_alone(board, stockfish):
+    stockfish.hold = True
+    open_game(board, A, wait=False)
+    assert stockfish.reached.wait(10)
+    with pytest.raises(Exception, match="Crazyhouse"):
+        mcp_server.analyze_game('[Variant "Crazyhouse"]\n\n1. e4 e5 *')
+    assert board.get("/api/analysis-status").json()["status"] == "pending"
+    stockfish.release.set()
+    until(lambda: board.get("/api/analysis-status").json()["status"] == "ready")
+    assert on_screen(board)["pgn"] == A
+
+
 # --- one at a time -------------------------------------------------------------------------
 def test_the_same_game_is_never_analysed_twice_at_once(board, stockfish, monkeypatch):
     remote = SimpleNamespace(url="", pgn=A, to_dict=lambda: {"pgn": A})
@@ -214,8 +226,11 @@ def test_the_same_game_is_never_analysed_twice_at_once(board, stockfish, monkeyp
     with ThreadPoolExecutor(1) as terminal:
         board.post("/api/sync/lichess")
         assert stockfish.reached.wait(10)
+        asked = threading.Event()
+        review = reviews.review
+        monkeypatch.setattr(reviews, "review", lambda *a, **k: (asked.set(), review(*a, **k))[1])
         answer = terminal.submit(mcp_server.analyze_game, A, "white")
-        until(lambda: board.get("/api/analysis-status").json()["done"] == 1)  # it waits, showing sync's progress
+        assert asked.wait(10)
         board.post("/api/analyze-batch", json={"pgn": A + "\n\n" + B, "player": "white"})
         until(lambda: board.get("/api/analysis-status").json()["done"] == 1)
         assert not answer.done()
