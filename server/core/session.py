@@ -140,8 +140,7 @@ def user_side(sess: ReviewSession) -> Optional[str]:
 def goto_core(index: int) -> dict:
     """Move the review cursor to mistake `index` and return the position before it.
 
-    Shared by the MCP `goto_mistake` tool and the web `GET /api/position/{index}` route.
-    Returns an `error` key (rather than raising) so both surfaces handle it uniformly.
+    For the MCP `goto_mistake` tool. Returns an `error` key rather than raising.
     """
     sess = get_session()
     if sess is None:

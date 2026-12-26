@@ -263,14 +263,6 @@ def threats(body: BestMovesBody) -> JSONResponse:
     return JSONResponse({"side_to_move": info["side_to_move"], "depth": depth, "moves": moves})
 
 
-@router.get("/position/{index}")
-def get_position(index: int) -> JSONResponse:
-    """FEN one move before mistake `index`, plus metadata. Moves the review cursor."""
-    res = session_mod.goto_core(index)
-    status = 404 if "error" in res else 200
-    return JSONResponse(res, status_code=status)
-
-
 @router.post("/evaluate")
 def evaluate(body: EvaluateBody) -> JSONResponse:
     """Evaluate a candidate move — the SAME path the terminal's get_engine_line uses."""
