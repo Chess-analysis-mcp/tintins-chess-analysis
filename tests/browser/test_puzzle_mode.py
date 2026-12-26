@@ -398,10 +398,15 @@ def test_storm_ends_when_the_clock_runs_out(open_board):
 
 def test_leaving_storm(trainer):
     page = trainer.page
-    puzzle = start_storm(trainer)
+    start_storm(trainer)
+    # The trainer may pick the very puzzle Storm was showing, so the position can't tell them apart.
+    # The opponent's last move can: only the trainer plays and highlights it.
+    last_move = page.locator("#board square.last-move")
+    expect(last_move).to_have_count(0)
     page.locator("#pz-mode-solve").click()
     expect(page.locator("#pz-storm")).to_be_hidden()
-    trainer.puzzle(other_than=puzzle).solve(trainer)  # the ordinary trainer works again
+    expect(last_move).to_have_count(2)
+    trainer.puzzle().solve(trainer)  # the ordinary trainer works again
     expect(verdict(trainer)).to_contain_text("Solved!")
     page.locator("#pz-mode-storm").click()
     expect(page.locator("#pz-storm-start")).to_have_text(re.compile("Start storm"))
