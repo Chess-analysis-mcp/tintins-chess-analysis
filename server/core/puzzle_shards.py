@@ -20,7 +20,7 @@ import json
 import os
 import threading
 import time
-from typing import Optional
+from typing import Callable, Optional
 
 import httpx
 
@@ -30,6 +30,8 @@ from .. import config
 _LOCK = threading.Lock()
 # Cached manifest: {"version", "band_width", "shards": [...], "checked_at": float}. None = not loaded.
 _MANIFEST_CACHE: Optional[dict] = None
+# Called after a new shard lands. `puzzles` sets it, to reload its puzzles.
+on_new_band: Callable[[], object] = lambda: None
 
 
 # --- paths ---------------------------------------------------------------------------------------
@@ -201,7 +203,7 @@ def ensure_band(lo: int, hi: int) -> Optional[str]:
         _safe_remove(tmp)
         return None
 
-    _invalidate_pool()
+    on_new_band()
     return path
 
 
@@ -209,15 +211,6 @@ def _safe_remove(path: str) -> None:
     try:
         os.remove(path)
     except OSError:
-        pass
-
-
-def _invalidate_pool() -> None:
-    """Clear puzzles._downloaded_pool's cache after a new shard lands (lazy import avoids a cycle)."""
-    try:
-        from . import puzzles
-        puzzles._downloaded_pool.cache_clear()
-    except Exception:  # noqa: BLE001 - cache invalidation must never break a download
         pass
 
 

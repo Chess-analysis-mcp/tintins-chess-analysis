@@ -128,7 +128,7 @@ def _baseline() -> list[dict]:
 def _downloaded_pool() -> list[dict]:
     """All puzzles from downloaded dense band shards under <DATA_DIR>/puzzles (P3).
 
-    Cached; `puzzle_shards.ensure_band` clears this cache (via `_invalidate_pool`) when a new shard
+    Cached; `puzzle_shards.ensure_band` clears this cache (via `on_new_band`) when a new shard
     lands, so the next selection sees it. Empty when nothing has been downloaded yet."""
     out: list[dict] = []
     try:
@@ -138,6 +138,9 @@ def _downloaded_pool() -> list[dict]:
     except OSError:
         return []
     return out
+
+
+puzzle_shards.on_new_band = _downloaded_pool.cache_clear
 
 
 def _merged_pool() -> list[dict]:
