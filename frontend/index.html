@@ -252,6 +252,9 @@
           <button id="prev-mistake" title="Previous mistake (p)" aria-label="Previous mistake"><svg viewBox="0 0 24 24"><path d="M4 12h16M9 7l-5 5 5 5"/></svg></button>
           <button id="next-mistake" title="Next mistake (n)">Next mistake <span>→</span></button>
         </div>
+        <div id="review-error" class="review-error" role="alert" hidden>
+          <span id="review-error-text"></span><button type="button" id="review-retry">Try again</button>
+        </div>
         <section class="focus-card">
           <div id="status" class="status" aria-live="polite"></div>
           <div id="explanation" aria-live="polite"></div>
@@ -291,7 +294,7 @@
                   placeholder="Ask about this position…" />
                 <button type="submit" id="chat-send" aria-label="Send" title="Send">↑</button>
               </form>
-              <p class="muted chat-hint">Questions include this position, engine lines and the game’s moves.</p>
+              <p id="chat-hint" class="muted chat-hint">Questions include this position and its engine lines.</p>
             </div>
             <button id="coach-toggle" class="coach-toggle" type="button" hidden></button>
             <div id="coach" class="coach" hidden></div>
@@ -428,20 +431,21 @@
             <span class="set-label">Chess.com username <span class="set-opt">(optional)</span></span>
             <input id="set-chesscom" type="text" autocomplete="off" placeholder="ChessComUsername" />
             <span class="set-hint">Your recent Chess.com games are recognised as yours and folded into
-              one profile. Auto-sync (below) can also analyze new ones on launch.</span>
+              one profile.</span>
           </label>
 
           <label class="set-field set-check">
             <span class="set-check-row">
               <input id="set-chesscom-sync" type="checkbox" />
-              <span class="set-label">Automatically sync Chess.com games</span>
+              <span class="set-label">Automatically sync my games</span>
             </span>
-            <span class="set-hint">Save new games on launch, when browsing your games and every two
-              minutes while the board is visible. With this off, press Sync to import.</span>
+            <span class="set-hint">Finds your new Chess.com and Lichess games and reviews them in the
+              background: on launch, when you open My games and every two minutes while the board is
+              visible. With this off, nothing is reviewed until you press Sync or open a game.</span>
           </label>
 
           <div id="chesscom-sync-max-field" class="set-field" hidden>
-            <span class="set-label">How many recent games to check</span>
+            <span class="set-label">How many recent games to check on each site</span>
             <input id="set-chesscom-sync-max" type="number" min="1" max="50" step="1"
               autocomplete="off" inputmode="numeric" />
             <span class="set-hint">Already-reviewed games are skipped — if these are all analyzed
@@ -490,6 +494,15 @@
             <span class="set-hint">On (default): a generated summary is saved with the game, so
               reopening it later shows the saved text without regenerating. Use the
               ⟳ on the summary to re-run it anyway. Off: summaries regenerate each time you reopen.</span>
+          </label>
+
+          <label class="set-field set-check">
+            <span class="set-check-row">
+              <input id="set-game-rating" type="checkbox" />
+              <span class="set-label">Show an estimated game rating</span>
+            </span>
+            <span class="set-hint">A rough guess at how strongly each side played in one game. Don't
+              read much into it: it is often 400 or more points away from a player's real rating.</span>
           </label>
 
           <label class="set-field set-check">

@@ -45,10 +45,13 @@ export function renderPlayers(session, timeline, index, bottom) {
       }
     }
     const name = session?.[side] || (side === "white" ? "White" : "Black");
-    const mine = session?.player === side;
+    // "You" only for the user's own account. Otherwise say whose review this is.
+    const known = session?.user_side !== undefined;
+    const tag = known && session.user_side === side ? '<span class="you">You</span>'
+      : known && session.player === side ? '<span class="you reviewing">Reviewing</span>' : "";
     const time = clockText(remaining);
     row.innerHTML = `<i class="side-dot ${side}" aria-label="${side}"></i>
-      <strong>${escape(name)}</strong> ${mine ? '<span class="you">You</span>' : ""}
+      <strong>${escape(name)}</strong> ${tag}
       <span class="side-score">${escape(session?.player_ratings?.[side])}</span>
       <span class="clock ${timeline[index]?.color === side ? "turn" : ""}">${time}</span>`;
   }
@@ -59,6 +62,7 @@ export function renderReport(session, nodes, jump) {
   const side = (color) => `<div class="report-player">
     <strong>${escape(session[color])}</strong>
     <b>${Number(session["accuracy_" + color]).toFixed(1)}<small>%</small></b></div>`;
+  const showRating = colors.some((color) => session.performance?.[color] != null);
   const rating = (color) => {
     const n = session.decisions?.[color] || 0;
     return `<strong title="${n} informative decisions">${session.performance?.[color] ?? "—"}</strong>`;
@@ -71,16 +75,15 @@ export function renderReport(session, nodes, jump) {
   const rows = Object.entries(types).map(([key, [title]]) =>
     `<div class="score-row">${cell("white", key)}<span>${badge(key)}${title}</span>${cell("black", key)}</div>`).join("");
   box.innerHTML = `<div class="accuracy-pair">${side("white")}<span>Accuracy</span>${side("black")}</div>
-    <div class="score-row performance">${rating("white")}<span>Est. game rating</span>${rating("black")}</div>
+    ${showRating ? `<div class="score-row performance">${rating("white")}<span>Est. game rating</span>${rating("black")}</div>` : ""}
     <div class="class-table">${rows}</div>
     <div class="phase-bars" aria-label="Accuracy by phase">${phaseBars(session.phase_accuracy)}</div>
     <details class="score-notes"><summary>How the scores work</summary>
       Accuracy blends the average move score with a harmonic mean that gives costly moves more weight.
-      The rating is a rough single-game estimate, independent of both Elo ratings. Simple book
-      moves, forced replies and routine conversions are excluded from the estimate. Ten reference
-      decisions at 76% temper short samples. This is a rapid-style approximation. Short games
-      are especially uncertain. White had ${session.decisions?.white ?? 0} informative decisions,
-      Black had ${session.decisions?.black ?? 0}. A dash means no estimate is available.
+      ${showRating ? `The rating is a very rough single-game estimate, often 400 or more points away from
+      a player's real rating. Simple book moves, forced replies and routine conversions are excluded.
+      White had ${session.decisions?.white ?? 0} informative decisions, Black had
+      ${session.decisions?.black ?? 0}. A dash means no estimate is available.` : ""}
     </details>`;
   box.hidden = false;
   box.querySelectorAll("button[data-kind]").forEach((el) => {
@@ -109,7 +112,7 @@ export function focusStrip(index) {
   } else strip.scrollLeft = 0;
 }
 
-export function describeMove(nodes, index, tryMove) {
+export function describeMove(nodes, index, tryMove, failed = false) {
   const node = nodes[index], label = byId("status"), hint = byId("comment");
   hint.classList.toggle("sacrifice-line", Boolean(node?.sacrifice));
   byId("explanation").textContent = node?.explanation || "";
@@ -122,11 +125,11 @@ export function describeMove(nodes, index, tryMove) {
   }
   const score = nodes[index + 1];
   const cls = node.classification;
-  const name = node.forced ? "Forced" : types[cls]?.[0] || "Analyzing…";
+  const name = node.forced ? "Forced" : types[cls]?.[0] || (failed ? "Not reviewed" : "Analyzing…");
   const move = node.move_number + (node.color === "white" ? ". " : "… ") + node.move_san;
   label.innerHTML = `${badge(cls)}<strong>${escape(move)}</strong>
     <span class="class-text ${cls || ""}">${name}</span>
-    <span class="eval-swing">${evaluation(node)} → ${evaluation(score)}</span>`;
+    <span class="eval-swing">${failed ? "" : evaluation(node) + " → " + evaluation(score)}</span>`;
   if (node.sacrifice) {
     const evidence = node.sacrifice;
     hint.textContent = "If accepted";
@@ -153,16 +156,28 @@ export function describeMove(nodes, index, tryMove) {
   }
 }
 
+// When a game was played. UTC times (marked with Z) become local; other PGN times are shown as
+// written. The year appears only when it isn't the current one.
+export function playedLabel(stamp, now = new Date()) {
+  if (!stamp) return "";
+  const dateOnly = !stamp.includes("T");
+  const when = new Date(dateOnly ? stamp + "T00:00:00" : stamp);
+  if (Number.isNaN(when.getTime())) return stamp;
+  const options = { month: "short", day: "numeric" };
+  if (when.getFullYear() !== now.getFullYear()) options.year = "numeric";
+  if (!dateOnly) Object.assign(options, { hour: "2-digit", minute: "2-digit" });
+  return when.toLocaleString(undefined, options);
+}
+
 export function historyCard(g) {
   const opp = g.reviewed_side === "white" ? g.black : g.white;
-  const date = g.played_at || g.date || "";
-  const time = date.includes("T") ? date.slice(5, 16).replace("T", " ") : date;
+  const time = playedLabel(g.played_at || g.date);
   const speed = g.speed && g.speed !== "unknown" ? g.speed.charAt(0).toUpperCase() + g.speed.slice(1) : "";
   const result = {win:"W", loss:"L", draw:"D"}[g.player_result] || "·";
   const count = g.ply_count ? Math.ceil(g.ply_count / 2) + (g.ply_count <= 2 ? " move" : " moves") : "";
   const source = ["chesscom", "lichess"].includes(g.source) ? g.source : "pgn";
   const platform = {chesscom: "Chess.com", lichess: "Lichess", pgn: "PGN"}[source];
-  const state = {queued: "Queued", failed: "Retry", saved: "Saved"}[g.state] || "Saved";
+  const state = {queued: "Queued", failed: "Failed · Retry", saved: "Not reviewed"}[g.state] || "Saved";
   return `<span class="record-result">${result}</span>
     <span class="record-main"><strong>${escape(opp)} <small>${escape(g.opponent_elo)}</small></strong>
     <small>${escape([speed, time].filter(Boolean).join(" · "))}</small>

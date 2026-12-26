@@ -21,6 +21,8 @@
   --work-h: calc(100dvh - var(--header-h) - 28px);
   --library: clamp(312px, 22vw, 535px);
   --max-board: min(calc(var(--work-h) - 88px), calc(100vw - var(--library) - 2 * var(--pad) - 2 * var(--gap) - var(--bar) - 418px));
+  /* How far the drag handle can go: the panels beside the board keep a usable width. */
+  --limit-board: min(calc(var(--work-h) - 88px), calc(100vw - var(--library) - 2 * var(--pad) - 2 * var(--gap) - var(--bar) - 330px));
 }
 body {
   font: 15px/1.42 "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
@@ -77,7 +79,10 @@ main {
   display: flex; justify-content: center; gap: var(--gap); padding: 14px var(--pad);
   width: 100%; max-width: 2880px; margin: 0 auto; align-items: flex-start;
 }
-body.history-hidden, body.puzzle-mode { --max-board: min(calc(var(--work-h) - 88px), 57vw); }
+body.history-hidden, body.puzzle-mode {
+  --max-board: min(calc(var(--work-h) - 88px), 57vw);
+  --limit-board: min(calc(var(--work-h) - 88px), calc(100vw - 2 * var(--pad) - var(--gap) - var(--bar) - 330px));
+}
 .board-col {
   width: var(--col-width); gap: 6px; padding: 0; display: flex; align-self: flex-start;
   overflow: visible; max-height: none; scrollbar-gutter: auto; top: calc(var(--header-h) + 10px);
@@ -113,6 +118,11 @@ body.history-hidden, body.puzzle-mode { --max-board: min(calc(var(--work-h) - 88
 .side-dot.black { background: #292c33; border: 2px solid #747b86; }
 .side-score { color: var(--muted); font-size: .86em; }
 .you { font-size: 10px; font-weight: 750; color: #84c3ff; background: #133053; border-radius: 5px; padding: 2px 6px; text-transform: uppercase; }
+.you.reviewing { color: #c9ced8; background: #2b2f37; }
+.review-error { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px;
+  background: #3a2025; color: #ffb3b9; font-size: 14px; }
+.review-error span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.review-error button { flex: none; padding: 6px 12px; border: 0; border-radius: 8px; background: #5a2b33; color: #fff; font-weight: 600; }
 .clock { margin-left: auto; padding: 3px 12px; border-radius: 7px; background: #23262c; font-weight: 650; letter-spacing: .5px; color: #c4c9d1; }
 .clock:empty { display: none; }
 .clock.turn { color: #14171c; background: #eef0f4; }
@@ -253,6 +263,7 @@ body.history-hidden, body.puzzle-mode { --max-board: min(calc(var(--work-h) - 88
 .report-player:last-child strong::before { background:#15171a; outline:1px solid #8e949f; }
 .report-player b { font-size:clamp(28px,3.8vh,44px); font-weight:700; color:#fff; letter-spacing:-1.6px; line-height:1.2; }
 .report-player small { font-size:.52em; color:#bdc3cf; margin-left:3px; }
+.accuracy-pair { margin-bottom: 9px; }
 .performance { margin: 7px 0 11px; }
 .performance strong { font-size:17px; font-weight:650; color:var(--blue); }
 .class-table { border-block:1px solid var(--edge); padding:7px 0; }
@@ -378,11 +389,11 @@ body.puzzle-mode .puzzle-rail { max-width:620px; gap:15px; }
 .puzzle-rail .pz-verdict.ok { color:var(--best); }
 .puzzle-rail .pz-prompt-line { font-size:clamp(20px,2.4vh,30px); }
 body {
-  --board-size: min(var(--board-user,var(--max-board)),var(--max-board));
+  --board-size: min(var(--board-user,var(--max-board)),var(--limit-board));
   --col-width: calc(var(--board-size) + var(--bar));
 }
 @supports (width:round(down, 9px, 8px)) {
-  body { --board-size: round(down,min(var(--board-user,var(--max-board)),var(--max-board)),8px); }
+  body { --board-size: round(down,min(var(--board-user,var(--max-board)),var(--limit-board)),8px); }
 }
 
 @media (max-height: 820px) and (min-width: 901px) {
@@ -404,7 +415,10 @@ body {
   .focus-card { padding:17px; }
 }
 @media (max-width: 1400px) {
-  body { --max-board:min(calc(var(--work-h) - 88px), 56vw); }
+  body {
+    --max-board:min(calc(var(--work-h) - 88px), 56vw);
+    --limit-board:min(calc(var(--work-h) - 88px), calc(100vw - 2 * var(--pad) - var(--gap) - var(--bar) - 330px));
+  }
   #history-col { width:min(425px,94vw); height:100dvh; border-radius:18px 0 0 18px; }
   #history-col .seg button { font-size:13px; }
   body.history-hidden #history-col { display:flex; visibility:hidden; transform:translateX(100%); }

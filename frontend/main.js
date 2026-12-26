@@ -27,6 +27,8 @@ let gameBlack = "";
 let currentGameUrl = null;
 
 let cur = 0; // current timeline node (valid when !exploring)
+let reviewFailed = false; // the open game's review ended in an error
+let reviewable = true; // false for a variant, which can never be reviewed
 let anchorNode = 0; // the review (mistake) node we started from
 let currentMistake = -1;
 
@@ -85,9 +87,9 @@ let appMode = false;
 let appUsername = "";
 let chesscomUsername = "";
 // Auto-sync the configured chess.com user's newest games on launch (a Settings option, default on):
-// check the most recent `chesscomSyncMax` games and analyze any not already in history.
-let chesscomSync = true;
-let chesscomSyncMax = 5;
+// check the most recent `syncMax` games and analyze any not already in history.
+let autoSync = true;
+let syncMax = 5;
 // Rapid-refresh detection: if the user hammers Load/Sync on the Chess.com tab (a fresh game not
 // showing yet), surface a small "chess.com is slow to publish — upload the PGN instead" hint.
 let chesscomRefreshTimes = [];
@@ -485,7 +487,7 @@ function updateStatus() {
       if (!best) return;
       gotoNode(i);
       onUserMove(best.slice(0, 2), best.slice(2, 4), best[4]);
-    });
+    }, reviewFailed);
   }
   renderMoveBadge();
 }
@@ -741,7 +743,7 @@ function renderGraph() {
     )
     .join("");
 
-  // A dot and the graph beneath it both open the resulting position.
+  // A dot and the graph beneath it both open that move (see onMoveClick).
   const cx = x(cur).toFixed(1);
   const cy = y(val(timeline[cur])).toFixed(1);
   const marker =
@@ -751,7 +753,7 @@ function renderGraph() {
   const analyzingNote = hasEval
     ? ""
     : `<text x="${GW / 2}" y="${GH / 2 - 4}" fill="#9c9890" font-size="9" text-anchor="middle" ` +
-      `vector-effect="non-scaling-stroke">analyzing… moves are navigable now</text>`;
+      `vector-effect="non-scaling-stroke">${reviewFailed ? "" : "analyzing… moves are navigable now"}</text>`;
 
   svg.innerHTML =
     `<rect x="0" y="0" width="${GW}" height="${GH}" fill="#121418"/>` +
@@ -877,6 +879,8 @@ function plyCell(nd) {
 function onMoveClick(i) {
   const nd = timeline[i];
   if (!nd) return;
+  // Your own mistakes open before the move, so you can look for the better one yourself.
+  if (nd.mistake_index != null) { selectMistake(nd.mistake_index); return; }
   currentMistake = -1;
   anchorNode = i;
   gotoNode(i + 1); // show the position with the clicked move just completed
@@ -1220,8 +1224,8 @@ async function loadAll() {
     chesscomUsername = (cfg.chesscom_username || "").trim();
     historyEnabled = cfg.history_enabled !== false;
     $("library-sync").disabled = !historyEnabled;
-    chesscomSync = cfg.chesscom_sync !== false; // default on
-    chesscomSyncMax = Number(cfg.chesscom_sync_max) || 5;
+    autoSync = cfg.chesscom_sync !== false; // default on
+    syncMax = Number(cfg.chesscom_sync_max) || 5;
     coachAiAuto = !!cfg.coach_ai_auto;
     personalizeHistory = cfg.personalize_history !== false; // default on
     puzzleAnimations = cfg.puzzle_animations !== false; // default on
@@ -1295,6 +1299,9 @@ async function checkSetup() {
   $("coach-connection").textContent = cl.ok ? "Snowie · " + (cl.detail || "AI coach") : "Snowie · Coach disconnected";
   $("connection-state").textContent = cl.ok ? cl.detail : cl.hint;
   $("coach-connection").classList.toggle("connected", !!cl.ok);
+  $("chat-hint").textContent = cl.sees_moves
+    ? "Questions include this position, engine lines and the game’s moves."
+    : "Questions include this position and its engine lines.";
   const arch = sf.arch || { suboptimal: false };
 
   if (!sf.ok) {
@@ -1650,8 +1657,10 @@ async function refreshLibrary(manual = false) {
   if (!historyEnabled) return;
   if (!manual && Date.now() - lastSync < 30000) return;
   const feeds = [];
-  if (chesscomUsername && (chesscomSync || manual)) feeds.push(["chesscom", chesscomSyncMax]);
-  if (appUsername) feeds.push(["lichess", LICHESS_PAGE]);
+  if (autoSync || manual) { // one setting for both sites; the Sync button always works
+    if (chesscomUsername) feeds.push(["chesscom", syncMax]);
+    if (appUsername) feeds.push(["lichess", syncMax]);
+  }
   if (!feeds.length) {
     if (manual) $("history-status").textContent = "Link an account in Settings to use Sync.";
     return;
@@ -1678,8 +1687,8 @@ async function maybeAutoload() {
       [row.white, row.black].some(name => name && [appUsername, chesscomUsername]
         .some(account => account && name.toLowerCase() === account.toLowerCase())));
     if (latest) await openGame(latest.pgn, latest.reviewed_side, latest.source, true);
-    else if (appUsername) await autoOpenLatest(appUsername);
-    else if (chesscomSync) await autoOpenLatestChesscom(chesscomUsername);
+    else if (autoSync && appUsername) await autoOpenLatest(appUsername);
+    else if (autoSync) await autoOpenLatestChesscom(chesscomUsername);
     else $("game-meta").textContent = "Open Games to choose a review or sync your account.";
   } else showFirstRun("");
   return true;
@@ -1865,6 +1874,7 @@ function renderProgress(st) {
 // per-game UI state. Shared by single-game opens and the first game of a batch upload.
 function beginProvisional(pgn, side, metaText) {
   analyzing = true;
+  showReviewError("");
   currentMistake = -1;
   anchorNode = 0;
   mistakes = [];
@@ -1928,9 +1938,9 @@ function beginProvisional(pgn, side, metaText) {
 // (keyed by reviewed_side, so it never collides with the side already analysed).
 function updateFlipReviewButton() {
   const btn = $("flip-review");
-  $("recheck").hidden = !currentPgn || analyzing;
+  $("recheck").hidden = !currentPgn || analyzing || !reviewable;
   if (!btn) return;
-  if (!currentPgn || !timeline.length) {
+  if (!currentPgn || !timeline.length || !reviewable) {
     btn.hidden = true;
     return;
   }
@@ -1963,9 +1973,9 @@ async function openGame(pgn, side, source = "pgn", saved = true) {
       body: JSON.stringify({ pgn, player: side || "auto", source, saved }),
     }).then((r) => r.json());
   } catch (_) {}
-  if (!st || st.error) { onAnalysisError(st?.error || "Could not open game."); return; }
+  if (!st || (st.error && st.status !== "error")) { onAnalysisError(st?.error || "Could not open game."); return; }
   if (st && st.status === "ready") { onAnalysisReady(); return; }
-  if (st && st.status === "error") { onAnalysisError(st.error); return; }
+  if (st && st.status === "error") { onAnalysisError(st.error, st.retryable); return; }
   startPolling();
 }
 
@@ -2012,10 +2022,11 @@ function startPolling() {
     if (st.status === "ready") {
       stopPolling();
       onAnalysisReady();
-    } else if (st.status === "error" && (!batchInfo || (st.total_games || 1) === 1)) {
-      // A single-game failure is terminal; in a batch we keep going (error is just the last note).
+    } else if (st.status === "error") {
+      // Terminal. In a batch this means every game failed; while others remain it stays pending.
       stopPolling();
-      onAnalysisError(st.error);
+      batchInfo = null;
+      onAnalysisError(st.error, st.retryable);
     } else {
       renderProgress(st); // pending: advance the bar / ETA
     }
@@ -2059,12 +2070,26 @@ async function onAnalysisReady() {
   }
 }
 
-function onAnalysisError(msg) {
+function showReviewError(msg, retryable = true) {
+  reviewFailed = !!msg;
+  reviewable = retryable;
+  $("review-retry").hidden = !retryable;
+  $("review-error").hidden = !msg;
+  $("review-error-text").textContent = msg ? `This game couldn't be reviewed. ${msg}` : "";
+}
+
+function onAnalysisError(msg, retryable = true) {
   analyzing = false;
   setAnalyzingUI(false);
+  showReviewError(msg || "Something went wrong.", retryable);
+  $("engine-depth").textContent = "";
+  $("game-meta").textContent = "You can still step through the moves.";
   renderGraph();
-  $("history-status").textContent = `Analysis failed: ${msg || "unknown error"}`;
-  $("game-meta").textContent = "Analysis failed — you can still step through the moves.";
+  renderMistakeList();
+  updateStatus();
+  updateNav();
+  updateFlipReviewButton();
+  if (historyMode === "normal") loadHistory(); // the row now offers a retry
 }
 
 // --- history / lichess panel ---------------------------------------------
@@ -2072,18 +2097,25 @@ function onAnalysisError(msg) {
 // genuine identity change. The default preserves how far the user paged/scrolled, so refreshing
 // the list after opening/analyzing a game doesn't force them to press "Show more" and re-scroll
 // to find an older game they were looking at.
-async function loadHistory(doneMsg, { resetPaging = false } = {}) {
+let historyShown = ""; // what the list was last built from, to skip pointless rebuilds
+async function loadHistory(doneMsg, { resetPaging = false, polling = false } = {}) {
   const generation = ++historyGeneration;
   let data;
   try {
     data = await fetch("/api/history").then((r) => r.json());
   } catch (_) {
+    if (generation !== historyGeneration) return;
     if (historyMode === "normal") $("history-status").textContent = "Could not load history.";
+    historyShown = ""; // redraw, and clear this message, once it works again
+    if (polling) libraryPoll = setTimeout(() => loadHistory("", { polling }), 3000);
     return;
   }
   if (generation !== historyGeneration) return;
   clearTimeout(libraryPoll);
-  if (data.pending) libraryPoll = setTimeout(() => loadHistory(), 3000);
+  if (data.pending) libraryPoll = setTimeout(() => loadHistory("", { polling: true }), 3000);
+  const snapshot = JSON.stringify(data);
+  if (polling && snapshot === historyShown) return;
+  historyShown = snapshot;
   myPlayerId = data.player_id || myPlayerId;
   $("lichess-user").placeholder = appUsername || "lichess username";
   historyGames = data.games || [];
@@ -2105,7 +2137,8 @@ async function loadHistory(doneMsg, { resetPaging = false } = {}) {
 // "Show more" row when there are extra games beyond what's shown. No refetch — pages a cached list.
 function renderMyGames() {
   const box = $("history-list");
-  const prevScroll = box.scrollTop; // rebuilding the list resets scroll; restore it below
+  const prevScroll = box.scrollTop; // rebuilding the list resets scroll and focus; restore both
+  const focused = box.contains(document.activeElement) ? document.activeElement.dataset.game : null;
   const query = $("game-search").value.trim().toLowerCase();
   const games = historyGames.filter((g) =>
     [g.white, g.black, g.opening, g.speed, g.date, sourceNames[g.source]].join(" ").toLowerCase().includes(query));
@@ -2133,6 +2166,7 @@ function renderMyGames() {
     });
     box.appendChild(li);
   }
+  if (focused) [...box.children].find((li) => li.dataset.game === focused)?.focus({ preventScroll: true });
   box.scrollTop = prevScroll;
 }
 
@@ -2145,7 +2179,7 @@ async function loadSource(source, username, force = false) {
   if (isChess) chesscomUser = username;
   else lichessUser = username;
   const mine = linked && who.toLowerCase() === linked.toLowerCase();
-  const ownSync = historyEnabled && mine && (!isChess || chesscomSync || force);
+  const ownSync = historyEnabled && mine && force; // browsing only lists games
   const name = sourceNames[source];
   const status = $("history-status");
   const list = $("history-list");
@@ -2159,7 +2193,7 @@ async function loadSource(source, username, force = false) {
   let data;
   try {
     if (ownSync) {
-      data = await syncSource(source, force ? Math.max(count, chesscomSyncMax) : count);
+      data = await syncSource(source, Math.max(count, syncMax));
       await loadHistory();
     } else {
       const query = new URLSearchParams({username: who, max: String(count)});
@@ -2173,7 +2207,7 @@ async function loadSource(source, username, force = false) {
   const games = data.games || [];
   if (!isChess) reflectSetAsMe(who.toLowerCase());
   renderHistory(games.slice(0, count), source, who.toLowerCase());
-  status.textContent = !games.length ? "No games found." : !ownSync ? "Browsing · open a game to add it." :
+  status.textContent = !games.length ? "No games found." : !ownSync ? "Open a game to review it." :
     data.new_games ? `Saved ${data.new_games} new game${data.new_games === 1 ? "" : "s"} in My games.` : "Saved in My games.";
   if (games.length >= count) {
     const more = document.createElement("li");
@@ -2236,6 +2270,7 @@ function renderHistory(games, mode, who) {
     }
     if (mode === "normal") {
       li.innerHTML = historyCard(g);
+      li.dataset.game = g.library_id || g.game_id;
       li.classList.toggle("selected", g.pgn === currentPgn);
       li.title = [title, g.played_at, g.opening].filter(Boolean).join(" · ");
     }
@@ -2678,6 +2713,7 @@ async function openSettings() {
   $("set-ollama-pick-row").hidden = true; // picker only appears after a successful Detect
   $("set-coach-ai-auto").checked = !!s.coach_ai_auto; // auto-generate per game (default off)
   $("set-coach-ai-persist").checked = s.coach_ai_persist !== false; // remember summaries (default on)
+  $("set-game-rating").checked = s.show_game_rating === true;
   $("set-personalize").checked = s.personalize_history !== false; // personalize chat (default on)
   $("set-puzzle-animations").checked = s.puzzle_animations !== false; // solve animations (default on)
   $("set-puzzle-auto-advance").checked = s.puzzle_auto_advance === true; // auto-next after solve (default off)
@@ -2767,6 +2803,7 @@ async function saveSettings(e) {
     anthropic_model: $("set-anthropic-model").value.trim(),
     coach_ai_auto: $("set-coach-ai-auto").checked,
     coach_ai_persist: $("set-coach-ai-persist").checked,
+    show_game_rating: $("set-game-rating").checked,
     personalize_history: $("set-personalize").checked,
     puzzle_animations: $("set-puzzle-animations").checked,
     puzzle_auto_advance: $("set-puzzle-auto-advance").checked,
@@ -2815,11 +2852,11 @@ async function saveSettings(e) {
   personalizeHistory = !(res.settings && res.settings.personalize_history === false);
   puzzleAnimations = !(res.settings && res.settings.puzzle_animations === false);
   puzzleAutoAdvance = !!(res.settings && res.settings.puzzle_auto_advance === true);
-  chesscomSync = !(res.settings && res.settings.chesscom_sync === false);
-  chesscomSyncMax = Number(res.settings && res.settings.chesscom_sync_max) || 5;
+  autoSync = !(res.settings && res.settings.chesscom_sync === false);
+  syncMax = Number(res.settings && res.settings.chesscom_sync_max) || 5;
   const card = $("coach-ai");
   const busy = card && !card.hidden && !card.classList.contains("err");
-  if (timeline.length && !busy) {
+  if (timeline.length && !busy && !reviewFailed) {
     if (coachAiAuto) fetchCoachAI();
     else { setCoachAI("hidden"); showCoachButton(true); }
   } else if (!timeline.length) {
@@ -2827,6 +2864,17 @@ async function saveSettings(e) {
     showCoachButton(false);
   }
   if (historyMode === "normal") loadHistory(); // identity may have changed -> refresh My games
+  refreshReport(); // the badges and the estimated rating depend on settings
+}
+
+async function refreshReport() {
+  if (analyzing || reviewFailed || !timeline.length || !gameReport) return;
+  const generation = chatGen;
+  const session = await fetch("/api/session").then((r) => r.json()).catch(() => null);
+  if (!session || session.empty || generation !== chatGen) return;
+  gameReport = session;
+  renderReport(gameReport, timeline, jumpToClass);
+  renderPlayers(gameReport, timeline, cur, orient);
 }
 
 function setMode(mode) {
@@ -2996,24 +3044,7 @@ window.addEventListener("resize", () => {
 const BOARD_SIZE_KEY = "chessBoardSize";
 let boardSizeUser = null; // px override, or null = use the responsive default
 
-// Looser than the default's 660px / 48vw caps (the user asked for less restriction) but still
-// leaves the analysis column (and the Games column, when it's not a drawer) enough room.
-function boardSizeBounds() {
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  const PAD = 40; // main's left+right padding
-  const GAP = 24; // main's column gap
-  const puzzle = document.body.classList.contains("puzzle-mode");
-  const SIDE_MIN = 280; // keep the analysis column / puzzle rail usable
-  const EVALBAR = puzzle ? 0 : 28; // eval bar + its gap (col-width = board-size + 28); hidden in puzzle mode
-  // The Games column only exists in analysis mode above the drawer breakpoint.
-  const historyCol = !puzzle && vw > HISTORY_DRAWER_MAX ? 280 + GAP : 0;
-  const maxByWidth = vw - PAD - GAP - SIDE_MIN - historyCol - EVALBAR;
-  const maxByHeight = Math.round(vh * 0.92);
-  const min = 240;
-  const max = Math.max(min, Math.min(maxByWidth, maxByHeight));
-  return { min, max };
-}
+const BOARD_MIN = 240;
 
 let boardRedrawPending = false;
 function scheduleBoardRedraw() {
@@ -3048,9 +3079,13 @@ function applyBoardSize() {
   if (boardSizeUser == null) {
     root.style.removeProperty("--board-user");
   } else {
-    const { min, max } = boardSizeBounds();
-    boardSizeUser = Math.round(Math.max(min, Math.min(max, boardSizeUser)));
+    boardSizeUser = Math.max(BOARD_MIN, Math.round(boardSizeUser));
     root.style.setProperty("--board-user", boardSizeUser + "px");
+    // The stylesheet caps the size (--limit-board). Keep what is really shown, so a size past the
+    // cap is never saved and the next nudge back takes effect at once.
+    const stacked = getComputedStyle($("col-resizer")).display === "none";
+    const shown = Math.round($("board").getBoundingClientRect().width);
+    if (!stacked && shown >= BOARD_MIN && shown < boardSizeUser - 8) boardSizeUser = shown;
   }
   scheduleBoardRedraw();
   positionResizer();
@@ -3429,10 +3464,10 @@ async function setPuzzleMode(on, opts = {}) {
     puzzleData = null;
     puzzleShapes = [];
     if (timeline.length) gotoNode(cur);
-    else if (appMode && (appUsername || chesscomUsername)) await maybeAutoload();
     else {
-      chess.reset();
+      chess.reset(); // the puzzle's position must not pass for a game
       renderBoard();
+      if (appMode && (appUsername || chesscomUsername)) await maybeAutoload();
     }
   }
 }
@@ -5017,6 +5052,7 @@ function init() {
     };
   });
   $("reset").addEventListener("click", returnToReview);
+  $("review-retry").onclick = () => { if (currentPgn) openGame(currentPgn, player); };
   $("flip-review").addEventListener("click", reviewOtherSide);
   $("best-toggle").addEventListener("change", (e) => {
     bestArrowOn = e.target.checked;
@@ -5110,7 +5146,8 @@ function init() {
     const u = ($("lichess-user").value.trim() || lichessUser || "").trim();
     if (!u) return;
     await saveUsername(u);
-    await refreshLibrary(true);
+    lastSync = 0; // a newly linked account shouldn't wait for the next round
+    await refreshLibrary();
     reflectSetAsMe((u || "").toLowerCase());
     loadHistory(undefined, { resetPaging: true }); // "My games" now resolves to this account
   });
@@ -5187,7 +5224,7 @@ function init() {
     if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
     if (e.target.tagName === "SELECT" || !$("settings").hidden) return;
     if (e.key === "Escape" && historyIsDrawer()) closeHistoryDrawer();
-    if (e.key === " " && e.target.tagName === "BUTTON") return;
+    if (e.key === " " && ["BUTTON", "SUMMARY"].includes(e.target.tagName)) return;
 
     if (solutionPlay) {
       // Scrub the solution with the arrow keys, mirroring the ‹ › buttons (Storm review + Solve).
