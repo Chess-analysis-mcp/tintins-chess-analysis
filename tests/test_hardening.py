@@ -5,12 +5,13 @@ from __future__ import annotations
 
 import json
 import os
+import time
 
 import pytest
 from fastapi.testclient import TestClient
 
 from server import config
-from server.core import history, multipgn, puzzle_rating
+from server.core import analysis_cache, game_analysis, history, multipgn, puzzle_rating
 from server.core import settings as settings_mod
 from server.core.session import ReviewSession
 from server.web import jobs
@@ -143,9 +144,9 @@ def _sess(moves=("e2e4", "e7e5")) -> ReviewSession:
 def test_cache_hit_missing_from_history_is_recorded(data_dir, monkeypatch):
     monkeypatch.setattr(config, "HISTORY_ENABLED", True)
     sess = _sess()
-    monkeypatch.setattr(jobs.analysis_cache, "load", lambda *a, **k: sess)
+    monkeypatch.setattr(analysis_cache, "load", lambda *a, **k: sess)
     recorded = []
-    monkeypatch.setattr(jobs.history, "record_game", lambda s, *a, **k: recorded.append(s))
+    monkeypatch.setattr(history, "record_game", lambda s, *a, **k: recorded.append(s))
     jobs.start("1. e4 e5 *", "white")
     assert recorded == [sess]
 
@@ -155,25 +156,23 @@ def test_cache_hit_already_in_history_is_not_rerecorded(data_dir, monkeypatch):
     sess = _sess()
     history.append_record({"game_id": history._game_id(sess), "reviewed_side": "white",
                            "scoring_version": history.SCORING_VERSION})
-    monkeypatch.setattr(jobs.analysis_cache, "load", lambda *a, **k: sess)
+    monkeypatch.setattr(analysis_cache, "load", lambda *a, **k: sess)
     recorded = []
-    monkeypatch.setattr(jobs.history, "record_game", lambda s, *a, **k: recorded.append(s))
+    monkeypatch.setattr(history, "record_game", lambda s, *a, **k: recorded.append(s))
     jobs.start("1. e4 e5 *", "white")
     assert recorded == []
 
 
 def test_batch_where_every_game_fails_reports_an_error(data_dir, monkeypatch):
-    monkeypatch.setattr(jobs.analysis_cache, "load", lambda *a, **k: None)
-
     def boom(*a, **k):
         raise ValueError("bad game")
 
-    monkeypatch.setattr(jobs, "_analyze_game", boom)
-    with jobs._lock:
-        jobs._state["token"] += 1
-        token = jobs._state["token"]
-    jobs._run_batch(["x", "y"], ["white", "white"], None, None, token)
-    st = jobs.status()
+    monkeypatch.setattr(game_analysis, "analyze_game", boom)
+    jobs.start_batch(["1. e4 *", "1. d4 *"], ["white", "white"])
+    deadline = time.monotonic() + 10
+    while (st := jobs.status())["status"] == "pending":
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
     assert st["status"] == "error" and "bad game" in st["error"]
 
 

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from server import config
-from server.core import analysis_cache, history, library, session
+from server.core import analysis_cache, game_analysis, history, library, session
 from server.web import jobs, routes_history as api
 
 
@@ -71,7 +71,7 @@ def test_navigation_does_not_cancel_sync_or_replace_the_board(monkeypatch):
         entered.set()
         assert finish.wait(5)
         return review(pgn, player)
-    monkeypatch.setattr(jobs, "_analyze_game", analyze)
+    monkeypatch.setattr(game_analysis, "analyze_game", analyze)
     monkeypatch.setattr(api.chesscom, "fetch_user_games", lambda *a, **k: [first, second])
     try:
         assert json.loads(api.post_sync_chesscom().body)["new_games"] == 2
@@ -99,12 +99,12 @@ def test_retry_failure_does_not_destroy_cached_scores(monkeypatch):
     monkeypatch.setattr(api.lichess, "fetch_user_games", lambda *a, **k: [fresh, old])
     def fail(*a, **kw):
         raise RuntimeError("no engine")
-    monkeypatch.setattr(jobs, "_analyze_game", fail)
+    monkeypatch.setattr(game_analysis, "analyze_game", fail)
     api.post_sync_lichess()
     jobs._sync_queue.join()
     assert {r["state"] for r in library.rows()} == {"failed", "reviewed"}
     assert analysis_cache.load(old.pgn, "white", saved=True).coach_ai_text == "Keep this"
-    monkeypatch.setattr(jobs, "_analyze_game", review)
+    monkeypatch.setattr(game_analysis, "analyze_game", review)
     api.post_sync_lichess()
     jobs._sync_queue.join()
     assert len(history.load_records()) == 2

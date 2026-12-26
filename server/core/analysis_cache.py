@@ -95,8 +95,8 @@ def _session_path(ucis, side, pgn):
 
 
 def store(sess: ReviewSession) -> None:
-    """Persist a fully-analysed session to disk. Best-effort: never raises."""
-    if not config.ANALYSIS_CACHE_ENABLED:
+    """Persist a fully-analysed session to disk, unless it is a trial. Best-effort: never raises."""
+    if not config.ANALYSIS_CACHE_ENABLED or sess.is_trial:
         return
     try:
         ucis = _sess_ucis(sess)
@@ -106,9 +106,11 @@ def store(sess: ReviewSession) -> None:
         os.makedirs(_cache_dir(), exist_ok=True)
         if not sess.coach_ai_text:
             sess.coach_ai_text = _saved_summary(path, sess.pgn)
+        # Saving an AI summary for an older review doesn't make its settings current.
+        sess._signature = sess._signature or _signature()
         payload = {
             "version": CACHE_VERSION,
-            "signature": _signature(),
+            "signature": sess._signature,
             "side": sess.player,
             "sweep_depth": sess.sweep_depth,
             "session": json.loads(sess.model_dump_json()),
@@ -128,9 +130,10 @@ def _saved_summary(path: str, pgn: str) -> Optional[str]:
         return None
     try:
         with open(path, encoding="utf-8") as fh:
-            previous = json.load(fh)["session"]
-        return previous.get("coach_ai_text") if previous["pgn"].strip() == pgn.strip() else None
-    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            previous = ReviewSession.model_validate(json.load(fh)["session"])
+        same = previous.pgn.strip() == pgn.strip() and not previous.is_trial
+        return previous.coach_ai_text if same else None
+    except (OSError, ValueError, TypeError, KeyError):
         return None
 
 
@@ -165,8 +168,10 @@ def load(pgn: str, player: str = "auto", *, saved: bool = False) -> Optional[Rev
         sess = ReviewSession.model_validate(payload["session"])
         # Identical move lists can be played from different starting positions,
         # by different people or with different clocks. Never serve a different game.
-        if sess.pgn.strip() != pgn.strip():
+        # Versions up to 2.4.0 saved trial reviews as if they were normal ones.
+        if sess.pgn.strip() != pgn.strip() or sess.is_trial:
             return None
+        sess._signature = payload.get("signature")
         from .move_coach import annotate
         if old:
             from .game_analysis import rescore

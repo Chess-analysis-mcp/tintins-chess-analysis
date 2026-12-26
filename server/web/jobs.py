@@ -1,64 +1,27 @@
-"""Background full-game analysis for the web board.
+"""What the board is showing, and the reviews that run in the background.
 
-The board lets a user reopen a past game (local history) or a fetched Lichess game. Analysis is
-the slow part (~20-45s engine sweep), so we run it in a daemon thread and expose a tiny status
-machine the frontend polls — meanwhile the board navigates the moves from a client-side PGN replay
-(see frontend `openGame`). When the job finishes it populates the SAME singleton `ReviewSession`
-the MCP tools use, so `/api/session` and `/api/timeline` then serve the real analysis.
+The board polls `status()` while a review runs and meanwhile steps through the moves from a
+client-side PGN replay (see frontend `openGame`). `server.core.reviews` does the reviewing and saving.
 
-Single-user, single-engine-pool tool ⇒ at most one analysis at a time. A monotonically increasing
-`token` gives superseding semantics: if a newer open arrives, the older thread's result is dropped
-rather than clobbering the session. Mirrors `mcp_server.analyze_game` (set_session + record_game),
-minus the browser-open (the board is already open).
+`token` orders every request for the screen, from the board or the terminal: the latest one wins. An
+older review still finishes and is saved, but never changes the screen. Sync never asks for the screen.
 """
 from __future__ import annotations
 
-import threading
-import time
 import logging
 import queue
+import threading
+from functools import partial
 
 from server import config
-from server.core import analysis_cache
-from server.core import history, library
+from server.core import history, library, reviews
 from server.core import session as session_mod
 from server.core.game_analysis import UnsupportedGame
-from server.core.game_analysis import analyze_game as _analyze_game
 
 _lock = threading.Lock()
 _sync_queue = queue.Queue()
 _scheduled = set()
 _worker = None
-_game_locks = [threading.Lock() for _ in range(64)]
-_sweeps: dict = {}  # library key -> progress of a background review, for a board waiting on it
-
-
-def _game_lock(pgn):
-    return _game_locks[hash(library.key(pgn)) % len(_game_locks)]
-
-
-def _eta(started: float, done: int, total: int) -> float | None:
-    """Projected seconds left. None until two positions are done: the engine warms up on the first."""
-    if done < 2 or total <= done:
-        return None
-    return (time.monotonic() - started) / done * (total - done)
-
-
-def _record(sess) -> None:
-    """Add a finished review to history. Best-effort: a full disk must not hide the review."""
-    if not config.HISTORY_ENABLED:
-        return
-    try:
-        history.record_game(sess)
-    except Exception:  # noqa: BLE001
-        logging.getLogger(__name__).exception("Couldn't record a review in history")
-
-
-def _mark_failed(pgn) -> None:
-    try:
-        library.mark(library.key(pgn), "failed")
-    except Exception:  # noqa: BLE001
-        logging.getLogger(__name__).exception("Unable to record import status")
 
 
 def scheduled() -> set:
@@ -72,26 +35,11 @@ def _sync_worker():
         row = _sync_queue.get()
         identity = row["library_id"]
         try:
-            pgn, side = row["pgn"], row["reviewed_side"]
-            with _game_lock(pgn):
-                if any(r["library_id"] == identity and r["state"] == "reviewed" for r in library.rows()):
-                    continue
-                session = analysis_cache.load(pgn, side, saved=True)
-                if session is None:
-                    started = time.monotonic()
-
-                    def progress(done, total):
-                        _sweeps[identity] = dict(
-                            done=done, total=total, eta_seconds=_eta(started, done, total))
-
-                    session = _analyze_game(pgn, player=side, on_progress=progress)
-                    analysis_cache.store(session)
-                _record(session)
+            if not any(r["library_id"] == identity and r["state"] == "reviewed" for r in library.rows()):
+                reviews.review(row["pgn"], row["reviewed_side"], saved=True)
         except Exception:
             logging.getLogger(__name__).exception("Game saved but background analysis failed")
-            _mark_failed(row["pgn"])
         finally:
-            _sweeps.pop(identity, None)
             with _lock:
                 _scheduled.discard(identity)
             _sync_queue.task_done()
@@ -111,6 +59,8 @@ def queue_reviews(rows):
             _worker = threading.Thread(target=_sync_worker, name="library-sync", daemon=True)
             _worker.start()
         return len(_scheduled)
+
+
 _state: dict = {
     "status": "idle",
     "error": None,
@@ -134,92 +84,79 @@ def status() -> dict:
         return dict(_state)
 
 
-def _run(pgn: str, player: str, token: int, saved: bool = False) -> None:
-    started = time.monotonic()
-
-    def _progress(done: int, total: int) -> None:
-        with _lock:
-            if token == _state["token"]:  # ignore reports from a superseded job
-                _state.update(done=done, total=total, eta_seconds=_eta(started, done, total))
-
-    try:
-        lock = _game_lock(pgn)
-        # Sync may be reviewing this very game. Show its progress instead of a stalled bar.
-        while not lock.acquire(timeout=0.25):
-            with _lock:
-                if token != _state["token"]:
-                    return  # superseded while waiting
-                _state.update(_sweeps.get(library.key(pgn), {}))
-        try:
-            started = time.monotonic()
-            # A background import may have just finished this very game.
-            sess = analysis_cache.load(pgn, player, saved=saved)
-            if sess is None:
-                sess = _analyze_game(pgn, player=player, on_progress=_progress)
-                analysis_cache.store(sess)
-                _record(sess)
-            else:
-                _record_if_missing(sess)
-        finally:
-            lock.release()
-    except Exception as exc:  # analysis failed — surface a friendly message, never crash the server
-        _mark_failed(pgn)
-        with _lock:
-            if token == _state["token"]:  # ignore if a newer job superseded us
-                _state.update(
-                    status="error", error=str(exc), retryable=not isinstance(exc, UnsupportedGame))
-                # The board shows the failed game now, so the previous one must not answer for it
-                # (its report, AI summary or chat).
-                session_mod.clear_session()
-        return
+def _claim(total_games: int = 1) -> int:
+    """Take the screen for a game the board just opened; anything older loses it."""
     with _lock:
-        if token != _state["token"]:
-            return  # superseded; drop this result
-        session_mod.set_session(sess)
+        _state["token"] += 1
+        _state.update(
+            status="pending", error=None, retryable=True, game_id=None, done=0, total=0, eta_seconds=None,
+            total_games=total_games, done_games=0, current_game=1,
+        )
+        return _state["token"]
+
+
+def _progress(token: int, done: int, total: int, eta: float | None) -> None:
     with _lock:
         if token == _state["token"]:
+            _state.update(done=done, total=total, eta_seconds=eta)
+
+
+def _show(token: int, sess) -> None:
+    with _lock:
+        if token == _state["token"]:
+            session_mod.set_session(sess)
             _state.update(status="ready", error=None)
 
 
-def start(pgn: str, player: str = "auto", *, saved: bool = False) -> dict:
-    """Kick off a background analysis, superseding any in-flight one. Returns the new status.
+def _fail(token: int, message: str, retryable: bool) -> None:
+    """If the board is waiting, it shows the failed game now, so the previous one must not answer
+    for it (its report, AI summary or chat). Otherwise a failed terminal review changes nothing."""
+    with _lock:
+        if token == _state["token"] and _state["status"] == "pending":
+            _state.update(status="error", error=message, retryable=retryable)
+            session_mod.clear_session()
 
-    If this exact game+side was analysed before (disk cache hit), the stored session is loaded
-    synchronously and the job lands on ``ready`` immediately — no engine sweep, no polling wait.
-    """
-    cached = analysis_cache.load(pgn, player, saved=saved)
+
+def review_now(pgn: str, player: str = "auto", **options):
+    """Review a game for the terminal, wait for it and show it. `options` are those of
+    `reviews.review`. The board keeps showing its own game until this one is ready."""
     with _lock:
         _state["token"] += 1
         token = _state["token"]
-        _state.update(
-            status="pending", error=None, retryable=True, game_id=None, done=0, total=0, eta_seconds=None,
-            total_games=1, done_games=0, current_game=1,
-        )
-        if cached is not None:
-            # Already analysed — show it right away.
-            session_mod.set_session(cached)
-            _state.update(status="ready", done_games=1)
-            result = dict(_state)
-    if cached is not None:
-        _record_if_missing(cached)
-        return result
-    threading.Thread(
-        target=_run, args=(pgn, player, token, saved), name="chess-analyze", daemon=True
-    ).start()
-    return status()
+    return _review(token, pgn, player, **options)
 
 
-def _record_if_missing(sess) -> None:
-    """Record a cache-hit game that history lacks (history wiped or disabled when it was analysed,
-    so the cache outlived it). Otherwise it never reappears in "My games", and Chess.com sync, which
-    dedupes against history, re-finds it as "new" and re-opens it on every launch."""
-    if not config.HISTORY_ENABLED:
-        return
+def _review(token: int, pgn: str, player: str, **options):
     try:
-        if not history.has_record(sess):
-            history.record_game(sess)
-    except Exception:  # pragma: no cover - history is best-effort
+        sess = reviews.review(pgn, player, on_progress=partial(_progress, token), **options)
+    except Exception as exc:
+        _fail(token, str(exc), not isinstance(exc, UnsupportedGame))
+        raise
+    _show(token, sess)
+    return sess
+
+
+def _run(token: int, pgn: str, player: str, saved: bool) -> None:
+    try:
+        _review(token, pgn, player, saved=saved)
+    except Exception:  # noqa: BLE001 - `_fail` has told the board
         pass
+
+
+def start(pgn: str, player: str = "auto", *, saved: bool = False) -> dict:
+    """Open a game on the board. Returns the new status.
+
+    A saved review is shown before this returns; otherwise it is reviewed in the background.
+    """
+    token = _claim()
+    sess = reviews.find(pgn, player, saved=saved)
+    if sess is not None:
+        _show(token, sess)
+    else:
+        threading.Thread(
+            target=_run, args=(token, pgn, player, saved), name="chess-analyze", daemon=True
+        ).start()
+    return status()
 
 
 def _run_batch(
@@ -242,51 +179,28 @@ def _run_batch(
             if token != _state["token"]:
                 return  # superseded by a newer open
             _state.update(current_game=i + 1, done=0, total=0, eta_seconds=None)
-        started = time.monotonic()
-
-        def _progress(done: int, total: int, _started=started) -> None:
+        try:  # a reimport keeps the review it has, whatever its depth
+            sess = reviews.review(pgn, side, saved=True, on_progress=partial(_progress, token))
+        except Exception as exc:  # skip a bad game, keep going, remember the last error
+            retryable = retryable or not isinstance(exc, UnsupportedGame)
             with _lock:
                 if token == _state["token"]:
-                    _state.update(done=done, total=total, eta_seconds=_eta(_started, done, total))
-
-        sess = analysis_cache.load(pgn, side, saved=True)  # a reimport retains the original depth
-        was_cached = sess is not None
-        if sess is None:
-            try:
-                sess = _analyze_game(pgn, player=side, on_progress=_progress)
-            except Exception as exc:  # skip a bad game, keep going, remember the last error
-                _mark_failed(pgn)
-                retryable = retryable or not isinstance(exc, UnsupportedGame)
-                with _lock:
-                    if token == _state["token"]:
-                        _state.update(error=str(exc))
-                continue
-            analysis_cache.store(sess)  # cache the fresh sweep for next time
+                    _state.update(error=str(exc))
+            continue
         with _lock:
             if token != _state["token"]:
                 return
             if not first_set:
                 session_mod.set_session(sess)  # show the first analysed game on the board
                 first_set = True
-        # A cache hit is normally already in history (recorded on its first analysis); re-recording
-        # it would append a duplicate line to games.jsonl on every re-sync/re-upload, so only record
-        # it if history lacks it. Matches the single-game `start()` path.
-        if was_cached:
-            _record_if_missing(sess)
-        else:
-            _record(sess)
+            _state.update(done_games=i + 1)
+
+    if first_set:
         with _lock:
             if token == _state["token"]:
-                _state.update(done_games=i + 1)
-
-    with _lock:
-        if token == _state["token"]:
-            if first_set:
                 _state.update(status="ready")
-            else:  # every game failed: "ready" would show whatever game was open before
-                _state.update(status="error", retryable=retryable,
-                              error=_state.get("error") or "No game could be analysed.")
-                session_mod.clear_session()
+    else:  # every game failed: "ready" would show whatever game was open before
+        _fail(token, status()["error"] or "No game could be analysed.", retryable)
 
 
 def start_batch(
@@ -294,13 +208,7 @@ def start_batch(
     platform: str | None = None,
 ) -> dict:
     """Kick off a sequential background analysis of several games, superseding any in-flight job."""
-    with _lock:
-        _state["token"] += 1
-        token = _state["token"]
-        _state.update(
-            status="pending", error=None, retryable=True, game_id=None, done=0, total=0, eta_seconds=None,
-            total_games=len(games), done_games=0, current_game=1,
-        )
+    token = _claim(len(games))
     threading.Thread(
         target=_run_batch, args=(games, sides, self_handle, platform, token),
         name="chess-analyze-batch", daemon=True,

@@ -181,9 +181,14 @@ def shutdown() -> None:
     _POOL.shutdown()
 
 
+def forget() -> None:
+    """Drop cached evals, so the next review really runs the engine."""
+    with _POOL._lock:
+        _POOL._cache.clear()
+
+
 def restart() -> None:
     """Quit engines and drop cached evals so the next analyse() respawns with the current
     config.STOCKFISH_PATH. Used when the engine path is changed at runtime via Settings."""
-    with _POOL._lock:
-        _POOL._cache.clear()
+    forget()
     _POOL.shutdown()

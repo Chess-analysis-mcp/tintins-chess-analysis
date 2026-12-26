@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 
 from server import config
 from server.core import openings
@@ -81,6 +81,13 @@ class ReviewSession(BaseModel):
     # start (node 0) to the final position. Powers the win graph, arrow-key navigation,
     # and the move/best arrows on the board. Each entry is a plain dict (see build_timeline).
     timeline: list[dict] = Field(default_factory=list)
+    # The settings a saved review was made with (see analysis_cache).
+    _signature: Optional[list] = PrivateAttr(default=None)
+
+    @property
+    def is_trial(self) -> bool:
+        """Made at a one-off skill level instead of the user's own: shown, never saved."""
+        return (self.elo_source or "").startswith(("explicit", "sensitivity:"))
 
 
 # Module-level singleton.
@@ -195,6 +202,7 @@ def summarize_session(sess: ReviewSession) -> dict:
         "current_index": sess.current_index,
         "review_elo": sess.review_elo,
         "elo_source": sess.elo_source,
+        "trial": sess.is_trial,
         "thresholds": sess.thresholds,
         "sweep_depth": sess.sweep_depth,
     }

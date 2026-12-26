@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from server import config
 from server.core import analysis_cache, brilliance, evaluation, game_analysis, history, library
 from server.core import session as session_mod
+from server.core.game_analysis import analyze_game
 from server.web import jobs, routes_history
 from server.web.app import create_app
 
@@ -180,14 +181,14 @@ def test_a_failing_synced_game_is_retried_once_then_waits_for_the_user(board, mo
     def fail(*a, **k):
         attempts.append(1)
         raise RuntimeError("engine crashed")
-    monkeypatch.setattr(jobs, "_analyze_game", fail)
+    monkeypatch.setattr(game_analysis, "analyze_game", fail)
     monkeypatch.setattr(routes_history.lichess, "fetch_user_games", lambda *a, **k: [remote(pgn_of(5))])
     for _ in range(4):
         board.post("/api/sync/lichess")
         jobs._sync_queue.join()
     assert len(attempts) == 2
     assert board.get("/api/history").json()["games"][0]["state"] == "failed"
-    monkeypatch.setattr(jobs, "_analyze_game", game_analysis.analyze_game)
+    monkeypatch.setattr(game_analysis, "analyze_game", analyze_game)
     assert review(board, pgn_of(5))["status"] == "ready"
     assert board.get("/api/history").json()["games"][0]["state"] == "reviewed"
 
@@ -198,8 +199,8 @@ def test_opening_a_game_sync_is_reviewing_shows_its_progress(board, monkeypatch)
         on_progress(3, 9)
         halfway.set()
         assert finish_it.wait(10)
-        return game_analysis.analyze_game(pgn, player)
-    monkeypatch.setattr(jobs, "_analyze_game", slow)
+        return analyze_game(pgn, player)
+    monkeypatch.setattr(game_analysis, "analyze_game", slow)
     monkeypatch.setattr(routes_history.lichess, "fetch_user_games", lambda *a, **k: [remote(pgn_of(6))])
     try:
         board.post("/api/sync/lichess")
@@ -337,13 +338,13 @@ def test_the_same_name_on_another_site_is_not_the_user(board):
 def test_opening_a_failed_game_gives_sync_another_chance(board, monkeypatch):
     def fail(*a, **k):
         raise RuntimeError("engine crashed")
-    monkeypatch.setattr(jobs, "_analyze_game", fail)
+    monkeypatch.setattr(game_analysis, "analyze_game", fail)
     monkeypatch.setattr(routes_history.lichess, "fetch_user_games", lambda *a, **k: [remote(pgn_of(8))])
     for _ in range(3):
         board.post("/api/sync/lichess")
         jobs._sync_queue.join()
     assert review(board, pgn_of(8))["status"] == "error"
-    monkeypatch.setattr(jobs, "_analyze_game", game_analysis.analyze_game)
+    monkeypatch.setattr(game_analysis, "analyze_game", analyze_game)
     board.post("/api/sync/lichess")
     jobs._sync_queue.join()
     assert board.get("/api/history").json()["games"][0]["state"] == "reviewed"

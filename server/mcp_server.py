@@ -18,13 +18,11 @@ from mcp.server.fastmcp import FastMCP
 
 from server import claude_bridge
 from server import config
-from server.core import analysis_cache
 from server.core import engine
 from server.core import history
 from server.core import lichess
 from server.core import lifecycle
 from server.core import lines
-from server.core.game_analysis import analyze_game as _analyze_game
 from server.core import puzzle_flow
 from server.core import puzzle_mistakes
 from server.core import puzzle_rating
@@ -32,6 +30,7 @@ from server.core import puzzle_session
 from server.core import puzzles as puzzles_mod
 from server.core import session as session_mod
 from server.core import settings
+from server.web import jobs
 from server.web import runner as web_runner
 
 mcp = FastMCP("chess")
@@ -43,19 +42,28 @@ def analyze_game(
     player: str = "auto",
     elo: Optional[int] = None,
     sensitivity: Optional[str] = None,
+    fresh: bool = False,
 ) -> dict:
     """Analyse a full game from PGN and find the player's mistakes.
 
     Mistake sensitivity adapts to skill: stronger players get smaller win%-drop cutoffs (subtler
-    errors flagged) and a slightly deeper sweep. If `elo`/`sensitivity` are omitted, the reviewed
-    side's Elo is read from the PGN (normalized for Lichess vs Chess.com, whose scales differ).
+    errors flagged). Leave `elo` and `sensitivity` out for the normal review, which uses the skill
+    level in the user's settings, else the Elo in the PGN (normalized for Lichess vs Chess.com).
+    It is saved to the user's history and stats, and reused next time if the settings still match.
+
+    Passing `elo` or `sensitivity` makes a TRIAL review: a one-off look at another level, shown on
+    the board but not saved, and with no effect on history or stats. (A game never reviewed before
+    also gets its normal review saved.) Only do this when the user asks for another level, and tell
+    them it was a trial. The result has `trial: true`.
 
     Args:
         pgn: The game in PGN format (Lichess/Chess.com exports work; comments and
             variations are ignored).
         player: Which side to review: "white", "black", or "auto" (infer from headers).
-        elo: Override the player's strength (normalized scale) instead of reading the PGN.
-        sensitivity: Or a named preset: "casual", "default", "strong", or "master".
+        elo: Trial review at this strength (normalized scale).
+        sensitivity: Or trial review at a preset: "casual", "default", "strong", or "master".
+        fresh: Run the engine again instead of reusing the saved review. Slow; only when the user
+            asks for a new analysis.
 
     Returns a summary with per-side accuracy and an ordered list of the player's
     inaccuracies/mistakes/blunders. Each mistake has an `index` usable with `goto_mistake`,
@@ -63,9 +71,7 @@ def analyze_game(
     sensitivity used. The full result is stored in the shared session the web board reads.
     """
     lifecycle.touch()
-    sess = _analyze_game(pgn, player=player, elo=elo, sensitivity=sensitivity)
-    session_mod.set_session(sess)
-    analysis_cache.store(sess)  # so reopening this game on the board is instant
+    sess = jobs.review_now(pgn, player, elo=elo, sensitivity=sensitivity, fresh=fresh)
 
     summary = session_mod.summarize_session(sess)
     board_url = config.board_url()
@@ -75,13 +81,8 @@ def analyze_game(
         summary["board_lan_url"] = lan_url
     # Auto-open the board so a first-time user never depends on the URL being printed.
     web_runner.open_board_once()
-    # Persist the game for personalised coaching. Best-effort: history must never break a review.
     if config.HISTORY_ENABLED:
-        try:
-            rec = history.record_game(sess)
-            summary["player_id"] = rec.get("player_id")
-        except Exception as exc:  # pragma: no cover - defensive
-            print(f"[chess-history] could not record game: {exc}", file=sys.stderr, flush=True)
+        summary["player_id"] = history.resolve_identity(sess.headers, sess.player)[0]
     if sess.review_elo is not None:
         t = sess.thresholds or []
         sens = (
@@ -97,11 +98,22 @@ def analyze_game(
         if speed and speed != "unknown"
         else ""
     )
+    trial = (
+        " This is a TRIAL review at another skill level: it was not saved and does not count in "
+        "history or stats. Tell the user so."
+        if sess.is_trial
+        else ""
+    )
+    if session_mod.get_session() is not sess:
+        trial += (
+            " While this ran, the user opened another game on the board, which stays on screen: "
+            "goto_mistake refers to that game, not this one."
+        )
     summary["note"] = (
         f"The interactive board has been opened in the browser at {board_url} — always "
         f"show this clickable link to the user on its own line so they can reopen it. "
         f"Replay each mistake and try alternatives there, or ask 'why was move N bad?' "
-        f"here and I'll use get_engine_line.{sens}{mode}"
+        f"here and I'll use get_engine_line.{sens}{mode}{trial}"
     )
     return summary
 
