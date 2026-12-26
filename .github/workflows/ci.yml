@@ -24,5 +24,15 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
 
+      # Elsewhere the browser tests skip themselves, because Playwright isn't installed.
       - name: Run the test suite
+        if: runner.os != 'Linux'
         run: uv run --extra dev pytest
+
+      - name: Run the test suite with the browser tests
+        if: runner.os == 'Linux'
+        env:
+          REQUIRE_BROWSER: "1" # fail rather than skip if the browser didn't install
+        run: |
+          uv run --extra dev --extra browser playwright install --with-deps --only-shell chromium
+          uv run --extra dev --extra browser pytest
