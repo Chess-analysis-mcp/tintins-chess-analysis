@@ -1392,6 +1392,7 @@ body.puzzle-mode .board-col { overflow: visible; max-height: none; }
 .pz-replay:hover { text-decoration: underline; }
 
 /* Weakest-theme stats card. */
+#pz-solve.storm-review > :is(.pz-progress, .pz-statcard) { display: none; } /* they aren't about this run */
 .pz-statcard {
   border-top: 1px solid var(--panel2);
   padding-top: 10px;

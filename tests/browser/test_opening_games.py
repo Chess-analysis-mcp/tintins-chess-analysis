@@ -163,8 +163,13 @@ def test_a_review_that_finishes_behind_a_puzzle(board):
 
 def test_leaving_a_puzzle_keeps_the_games_orientation(board):
     board.open_saved("Rival", mistakes=2)
+    puzzle = None
     for _ in range(8):  # until the solver plays Black
-        board.puzzle_mode()
+        board.button("Puzzles", exact=True).click()
+        if puzzle:
+            board.shows(puzzle.start)  # it was left as it is
+            board.button("Skip").click()
+        puzzle = board.puzzle(other_than=puzzle)
         black = not white_below(board)
         board.button("Analyze", exact=True).click()
         board.shows(game_at(0))
