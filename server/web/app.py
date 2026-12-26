@@ -114,7 +114,7 @@ class _NoCacheStaticFiles(StaticFiles):
     """Serve the no-build frontend with `Cache-Control: no-cache` so browsers always REVALIDATE.
 
     Plain `StaticFiles` emits an ETag/Last-Modified but no Cache-Control, so a browser may serve a
-    stale `main.js`/`styles.css` from heuristic cache without checking — meaning a JS/CSS edit
+    stale `main.js`/`base.css` from heuristic cache without checking — meaning a JS/CSS edit
     silently doesn't take effect until a hard refresh. `no-cache` (not `no-store`) keeps the cache
     but forces revalidation: an unchanged file still returns a cheap 304, an edited one is refetched.
     """
