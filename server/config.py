@@ -408,7 +408,7 @@ def _parse_elo(raw: str | None) -> int | None:
 
 
 # The reviewed player's skill, used to tune how strict mistake detection is (stronger players get
-# smaller win%-drop cutoffs flagged + a deeper sweep). None = "Auto": read each game's Elo from the
+# smaller win%-drop cutoffs flagged). None = "Auto": read each game's Elo from the
 # PGN headers. A set value overrides the PGN. Surfaced editably in the Settings panel ("Skill level").
 PLAYER_ELO: int | None = _parse_elo(os.environ.get("CHESS_PLAYER_ELO"))
 

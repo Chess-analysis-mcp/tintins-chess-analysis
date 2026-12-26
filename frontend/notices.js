@@ -13,7 +13,7 @@ export function checkNotices() {
 
 // --- setup self-check banner ---------------------------------------------
 // Hits /api/doctor (mirrors `python -m server.doctor`). A missing Stockfish is a blocker (red,
-// always shown); a missing `claude` CLI only disables the AI chat + coach summary (amber, and
+// always shown); a missing AI provider only disables the chat + coach summary (amber, and
 // dismissible — remembered so we don't nag). Fire-and-forget; failures are silent.
 export async function checkSetup() {
   const banner = $("setup-banner");
@@ -142,10 +142,10 @@ async function checkOnline() {
   );
 }
 
-// --- update-available banner (app mode only) -----------------------------
+// --- update-available banner -----------------------------------------------
 // Hits /api/update-check (throttled GitHub release lookup). Non-blocking, dismissible notice when a
 // newer release is out: info-blue for minor/patch, red for a major bump. Self-updatable installs
-// (git/zip) get a one-click "Update now" (staged, applied by the launcher on the next reopen); the
+// (git/zip) get a one-click "Update now" (see requestUpdateApply for how it is applied); the
 // read-only .app gets a download link. Dismissal is remembered per version, so a newer release
 // re-notifies. Fire-and-forget; failures are silent.
 async function checkUpdates() {
@@ -269,9 +269,8 @@ async function applyUpdate(btn) {
   }
 }
 
-// Settings -> About -> "Check for updates". The startup banner only runs in app mode and is
-// dismissible per version, so this is the way anyone else (a git checkout, a dev run, the board
-// behind Claude Code) can find out a release is out, and re-check after dismissing. Forces a fresh
+// Settings -> About -> "Check for updates". The startup banner is dismissible per
+// version, so this is the way to check again after dismissing it. Forces a fresh
 // GitHub lookup rather than trusting the throttled cache.
 export async function checkUpdateFromSettings() {
   const btn = $("set-check-update");

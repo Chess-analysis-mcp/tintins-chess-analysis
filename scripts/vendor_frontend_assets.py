@@ -11,8 +11,8 @@ NO runtime re-download. This is a MAINTAINER tool: when you want to adopt a newe
 bump the pin below, run this once, eyeball the board, and commit the changed files.
 
 Pinned on purpose: a CDN "latest" could pull a breaking major (e.g. chessground v10) and silently
-blank the board for everyone on update day. Versions live here, in one place, and must match the
-imports in `frontend/index.html` (the CSS <link>s) and `frontend/main.js` (the JS imports).
+blank the board for everyone on update day. Versions live here, in one place. `frontend/index.html`
+(the CSS <link>s) and the scripts that import from `frontend/vendor/` name the files without a version.
 
 USAGE
 -----
@@ -118,7 +118,6 @@ def main() -> int:
 
     print(
         f"\nDone. chessground@{CHESSGROUND_VERSION}, chess.js@{CHESS_JS_VERSION}.\n"
-        "Reminder: these versions must match the imports in frontend/index.html + frontend/main.js. "
         "Open the board, confirm pieces render + moves work, then commit frontend/vendor/."
     )
     return 0

@@ -25,7 +25,7 @@ def _chunks(text: str) -> list[str]:
 
     Keyed on the header block rather than on `[Event`, so exports that omit the Event tag (it's
     optional in practice) still split into one chunk per game instead of collapsing into one.
-    Mirrored by `countGames` in frontend/main.js.
+    Mirrored by `countGames` in frontend/pgn.js.
     """
     chunks: list[str] = []
     cur: list[str] = []
