@@ -17,18 +17,18 @@ def _identities_path(data_dir: Optional[str] = None) -> str:
 
 
 def _norm_platform(raw: str) -> str:
-    """Normalise any platform spelling (Site URL, 'lichess.org', 'chesscom', ...) to a token."""
+    """Normalise any platform spelling (Site URL, 'lichess.org', 'chesscom', ...) to a token.
+    Older versions saved the names of events, which count as "unknown"."""
     s = (raw or "").lower()
     if "lichess" in s:
         return "lichess"
     if "chess.com" in s or "chesscom" in s:
         return "chesscom"
-    # python-chess fills in "?" for a missing Site or Event; the raw headers just don't have them.
-    return " ".join(word for word in s.split(" ") if word != "?").strip() or "unknown"
+    return "unknown"  # not the event's name: a player goes to many events
 
 
 def platform_of(headers: dict) -> str:
-    """"lichess" or "chesscom", else whatever the PGN says about where it was played."""
+    """"lichess", "chesscom" or "unknown"."""
     blob = " ".join(headers.get(k, "") for k in ("Site", "Link", "Event"))
     return _norm_platform(blob)
 

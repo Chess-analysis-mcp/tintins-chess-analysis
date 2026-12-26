@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from server import ai_coach, config, mcp_server
-from server.core import brilliance, engine
+from server.core import brilliance, engine, identity
 from server.core import session as session_mod
 from server.web import routes_history
 from server.web.app import create_app
@@ -342,6 +342,22 @@ def test_the_uploader_is_me_in_every_game_of_the_upload(board, tmp_path, named):
     assert [(g["is_me"], g["reviewed_side"], g["state"]) for g in games] == [(True, "black", "reviewed")] * 3
     records = [json.loads(line) for line in (tmp_path / "history" / "games.jsonl").read_text().splitlines()]
     assert [r["player_id"] for r in records[1:]] == ["tester"] * 3
+
+
+@pytest.mark.parametrize("filed", [None, "unknown", "club night"])  # what older versions wrote
+def test_an_upload_from_several_events_is_mine(board, tmp_path, filed):
+    if filed:
+        (tmp_path / "identities.json").write_text(json.dumps(
+            {"tester": {"aliases": [{"name": "Me2", "platform": filed}]}}))
+    events = ["Club night", "City open", "?"]
+    upload(board, *[f'[Event "{event}"]\n[Site "Town {event}"]\n[White "Me2"]\n[Black "{event} X"]\n\n1. e4 e5 *'
+                    for event in events], player="auto")
+    all_done(board)
+    assert [g["is_me"] for g in board.get("/api/history").json()["games"]] == [True] * 3
+    records = (tmp_path / "history" / "games.jsonl").read_text().splitlines()
+    assert [json.loads(line)["player_id"] for line in records] == ["tester"] * 3
+    # Someone else, on a site we know.
+    assert identity.resolve_identity({"White": "Me2", "Site": "https://lichess.org/abcd1234"}, "white")[0] == "me2"
 
 
 @pytest.mark.parametrize("tags", ["", '[Event "Casual game"]\n', '[Site "?"]\n[Event "?"]\n'])
