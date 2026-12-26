@@ -78,7 +78,7 @@ class ReviewSession(BaseModel):
     sweep_depth: Optional[int] = None
     # Per-node timeline of the whole game (both sides): one entry per position from the
     # start (node 0) to the final position. Powers the win graph, arrow-key navigation,
-    # and the move/best arrows on the board. Each entry is a plain dict (see build_timeline).
+    # and the move/best arrows on the board. Each entry is a plain dict (see game_analysis._build_timeline).
     timeline: list[dict] = Field(default_factory=list)
     # The settings a saved review was made with (see analysis_cache).
     _signature: Optional[list] = PrivateAttr(default=None)

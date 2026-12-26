@@ -58,17 +58,17 @@
       </div>
     </header>
 
-    <!-- 📱 Phone popover (openPhonePop in main.js): a QR code + address for opening this board on a
+    <!-- 📱 Phone popover (openPhonePop in phone.js): a QR code + address for opening this board on a
          phone on the same Wi-Fi, or a one-click "Turn on" when network access is off. Opens only when
          the header button is clicked; never pops up on its own. -->
     <div id="phone-pop" class="phone-pop" role="dialog" aria-label="Use this board on your phone" hidden></div>
 
     <!-- Setup self-check banner (filled by checkSetup() from /api/doctor): shown only when an
          environment dependency is missing — red for a blocker (Stockfish), amber for the optional
-         claude CLI (AI chat / coach summary). Dismissible. -->
+         AI coach. Dismissible. -->
     <div id="setup-banner" class="setup-banner" hidden></div>
 
-    <!-- Update-available notice (filled by checkUpdates() from /api/update-check, app mode only):
+    <!-- Update-available notice (filled by checkUpdates() from /api/update-check):
          info-blue for a minor/patch release, red for a major one. Offers a one-click "Update now"
          on git/zip installs, or a download link on the read-only .app. Dismissible per version. -->
     <div id="update-banner" class="setup-banner update" hidden></div>
@@ -223,7 +223,7 @@
 
       <!-- iPad-split-view-style drag handle: drag left/right to resize the board (and reflow the
            analysis column); double-click to reset to the responsive default. position:fixed in CSS,
-           so its DOM position here doesn't affect layout. Behaviour: main.js initBoardResizer(). -->
+           so its DOM position here doesn't affect layout. Behaviour: initBoardResizer() in board-size.js. -->
       <div id="col-resizer" class="col-resizer" role="separator" aria-orientation="vertical"
         aria-label="Resize board — drag, or double-click to reset" tabindex="0"
         title="Drag to resize the board · double-click to reset">
@@ -410,7 +410,7 @@
     </div>
 
     <!-- Settings: edit what used to live in .mcp.json, so the app is standalone. A control with
-         data-setting="<key>" is filled and saved by main.js without any more code. -->
+         data-setting="<key>" is filled and saved by settings.js without any more code. -->
     <div id="settings" class="firstrun-overlay" hidden>
       <form id="settings-form" class="firstrun-card settings-card">
         <h2>Settings</h2>

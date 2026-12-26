@@ -83,7 +83,7 @@ def test_a_new_setting_takes_a_default_and_one_table_entry(tmp_path):
 def test_every_setting_has_one_form_control():
     html = (ROOT / "frontend" / "index.html").read_text(encoding="utf-8")
     controls = re.findall(r'data-setting="(\w+)"', html)
-    by_hand = ["player_elo", "sweep_depth", "web_host"]  # see openSettings and saveSettings in main.js
+    by_hand = ["player_elo", "sweep_depth", "web_host"]  # see openSettings and saveSettings in settings.js
     assert sorted(controls + by_hand) == sorted(settings.KEYS)
     for key in settings.SECRET_KEYS:
         assert re.search(rf'<input [^>]*data-setting="{key}" type="password"', html), key
