@@ -14,68 +14,93 @@ import json
 import os
 import shutil
 import sys
-from typing import Optional
+from typing import Any, Callable, NamedTuple, Optional
 
 from server import config
 
-# The keys the Settings panel can edit, stored as the raw strings a user would type (parsed into
-# config the same way the matching env vars are).
-KEYS = (
-    "username",
-    "chesscom_username",
-    "chesscom_sync",
-    "chesscom_sync_max",
-    "aliases",
-    "lichess_token",
-    "profile_recent",
-    "profile_lifetime",
-    "player_elo",
-    "stockfish_path",
-    "sweep_depth",
-    "coach_ai_auto",
-    "coach_ai_persist",
-    "show_game_rating",
-    "personalize_history",
-    "puzzle_animations",
-    "puzzle_auto_advance",
-    "puzzle_mistake_interleave",
-    "local_llm_base_url",
-    "local_llm_model",
-    "local_llm_api_key",
-    "local_llm_api_key_header",
-    "anthropic_api_key",
-    "anthropic_model",
-    "codex_enabled",
-    "codex_model",
-    "web_host",
-)
+
+def _text(raw: Any) -> str:
+    return (raw or "").strip()
 
 
-# The settings that are credentials. They get three extra guarantees, all enforced through this one
-# list so a newly added key can't silently miss them: settings.json is written owner-only, they are
-# stripped from any API response to a non-local client (Settings opened from a phone over LAN
-# access), and a blank field from such a client never overwrites the stored value. See
-# `server/web/routes_settings.py`.
-SECRET_KEYS = (
-    "lichess_token",
-    "local_llm_api_key",
-    "anthropic_api_key",
-)
+def _positive(raw: Any) -> int:
+    n = int(raw)
+    if n <= 0:
+        raise ValueError(raw)
+    return n
 
 
-# Settings only this computer may change. Each one decides where data or credentials go or what
-# runs on this machine: a new AI-server URL would receive the saved API key with the next chat
-# (defeating the redaction above), and the Stockfish path picks a binary this machine executes.
-# Another device on the network may still save these unchanged (the Settings form sends every
-# field), but a different value is refused. See `server/web/routes_settings.py`.
-LOCAL_ONLY_KEYS = (
-    "stockfish_path",
-    "sweep_depth",
-    "local_llm_base_url",
-    "local_llm_api_key_header",
-    "codex_enabled",  # starts the Codex CLI on this machine, on the owner's ChatGPT plan
-    "web_host",
-)
+def _stockfish(raw: Any) -> str:
+    path = config.clean_path(raw)
+    # Blank = "find it for me": back to auto-detection, same as a launch with no setting.
+    return (shutil.which(path) or path) if path else config._resolve_stockfish()
+
+
+def _web_host(raw: Any) -> str:
+    # The server is already bound by the time a live save happens, so this only takes effect on the
+    # next launch. An unusable value (only possible by hand-editing settings.json; the API rejects
+    # it) falls back to loopback so the app starts.
+    host = config.normalize_web_host(raw)
+    if host is None:
+        print(
+            f"[chess-settings] ignoring invalid web_host {raw!r}; using 127.0.0.1",
+            file=sys.stderr,
+            flush=True,
+        )
+        return "127.0.0.1"
+    return host
+
+
+class Setting(NamedTuple):
+    attr: str  # the config value it overrides
+    # Turns the saved value into the config one. `bool` makes an on/off setting. A ValueError or
+    # TypeError keeps the current value. None: apply() sets it by hand.
+    parse: Optional[Callable[[Any], Any]] = _text
+    # A credential: hidden from other devices, whose blank field never overwrites the saved value.
+    secret: bool = False
+    # Only this computer may change it, because it decides where data or credentials go or what runs
+    # here: a new AI-server URL would receive the saved API key with the next chat, and the Stockfish
+    # path picks a binary to execute. Another device may still save it unchanged (the Settings form
+    # sends every field), but a different value is refused. See `server/web/routes_settings.py`.
+    local_only: bool = False
+
+
+# Every setting the user can edit. To add one: its default in config.py, a line here, and a form
+# control in index.html with data-setting="<key>".
+SETTINGS: dict[str, Setting] = {
+    "username": Setting("LICHESS_USERNAME", None),
+    "chesscom_username": Setting("CHESSCOM_USERNAME", None),
+    "chesscom_sync": Setting("CHESSCOM_SYNC_ENABLED", bool),
+    "chesscom_sync_max": Setting("CHESSCOM_SYNC_MAX", _positive),
+    "aliases": Setting("USERNAME_ALIASES_RAW", None),
+    "lichess_token": Setting("LICHESS_TOKEN", secret=True),
+    "profile_recent": Setting("PROFILE_RECENT_WINDOW", int),
+    "profile_lifetime": Setting("PROFILE_LIFETIME", lambda raw: config._parse_lifetime(str(raw))),
+    "player_elo": Setting("PLAYER_ELO", lambda raw: config._parse_elo(str(raw))),
+    "stockfish_path": Setting("STOCKFISH_PATH", _stockfish, local_only=True),
+    "sweep_depth": Setting("SWEEP_DEPTH", None, local_only=True),
+    "coach_ai_auto": Setting("COACH_AI_AUTO", bool),
+    "coach_ai_persist": Setting("COACH_AI_PERSIST", bool),
+    "show_game_rating": Setting("SHOW_GAME_RATING", bool),
+    "personalize_history": Setting("PERSONALIZE_HISTORY", bool),
+    "puzzle_animations": Setting("PUZZLE_ANIMATIONS", bool),
+    "puzzle_auto_advance": Setting("PUZZLE_AUTO_ADVANCE", bool),
+    "puzzle_mistake_interleave": Setting("PUZZLE_MISTAKE_INTERLEAVE", bool),
+    "local_llm_base_url": Setting("LOCAL_LLM_BASE_URL", local_only=True),
+    "local_llm_model": Setting("LOCAL_LLM_MODEL"),
+    "local_llm_api_key": Setting("LOCAL_LLM_API_KEY", secret=True),
+    "local_llm_api_key_header": Setting("LOCAL_LLM_API_KEY_HEADER", local_only=True),
+    "anthropic_api_key": Setting("ANTHROPIC_API_KEY", secret=True),
+    "anthropic_model": Setting("ANTHROPIC_MODEL"),
+    # Starts the Codex CLI on this machine, on the owner's ChatGPT plan.
+    "codex_enabled": Setting("CODEX_ENABLED", bool, local_only=True),
+    "codex_model": Setting("CODEX_MODEL"),
+    "web_host": Setting("WEB_HOST", _web_host, local_only=True),
+}
+KEYS = tuple(SETTINGS)
+SECRET_KEYS = tuple(k for k, s in SETTINGS.items() if s.secret)
+LOCAL_ONLY_KEYS = tuple(k for k, s in SETTINGS.items() if s.local_only)
+SWEEP_DEPTHS = (14, 16, 18, 20)
 
 
 # Owner read+write. The write bit matters on Windows: os.chmod there maps a mode without S_IWRITE
@@ -124,7 +149,7 @@ def save(settings: dict, data_dir: Optional[str] = None) -> None:
 
 def apply(settings: dict) -> None:
     """Override live `config` values from a settings dict (only the keys that are present)."""
-    if str(settings.get("sweep_depth")) in ("14", "16", "18", "20"):
+    if str(settings.get("sweep_depth")) in map(str, SWEEP_DEPTHS):
         config.SWEEP_DEPTH = int(settings["sweep_depth"])
     # Identity is composed from three fields together (Lichess handle, chess.com handle, other
     # accounts) so the canonical player_id + aliases stay coherent. Any field absent from the patch
@@ -135,74 +160,12 @@ def apply(settings: dict) -> None:
             settings.get("chesscom_username", config.CHESSCOM_USERNAME),
             settings.get("aliases", config.USERNAME_ALIASES_RAW),
         )
-    if "chesscom_sync" in settings:
-        config.CHESSCOM_SYNC_ENABLED = bool(settings["chesscom_sync"])
-    if "chesscom_sync_max" in settings:
-        try:
-            n = int(settings["chesscom_sync_max"])
-            if n > 0:
-                config.CHESSCOM_SYNC_MAX = n
-        except (ValueError, TypeError):
-            pass
-    if "lichess_token" in settings:
-        config.LICHESS_TOKEN = (settings["lichess_token"] or "").strip()
-    if "profile_recent" in settings:
-        try:
-            config.PROFILE_RECENT_WINDOW = int(settings["profile_recent"])
-        except (ValueError, TypeError):
-            pass
-    if "profile_lifetime" in settings:
-        config.PROFILE_LIFETIME = config._parse_lifetime(str(settings["profile_lifetime"]))
-    if "player_elo" in settings:
-        config.PLAYER_ELO = config._parse_elo(str(settings["player_elo"]))
-    if "stockfish_path" in settings:
-        sp = config.clean_path(settings["stockfish_path"])
-        # Blank = "find it for me": back to auto-detection, same as a launch with no setting.
-        config.STOCKFISH_PATH = (shutil.which(sp) or sp) if sp else config._resolve_stockfish()
-    if "coach_ai_auto" in settings:
-        config.COACH_AI_AUTO = bool(settings["coach_ai_auto"])
-    if "coach_ai_persist" in settings:
-        config.COACH_AI_PERSIST = bool(settings["coach_ai_persist"])
-    if "show_game_rating" in settings:
-        config.SHOW_GAME_RATING = bool(settings["show_game_rating"])
-    if "personalize_history" in settings:
-        config.PERSONALIZE_HISTORY = bool(settings["personalize_history"])
-    if "puzzle_animations" in settings:
-        config.PUZZLE_ANIMATIONS = bool(settings["puzzle_animations"])
-    if "puzzle_auto_advance" in settings:
-        config.PUZZLE_AUTO_ADVANCE = bool(settings["puzzle_auto_advance"])
-    if "puzzle_mistake_interleave" in settings:
-        config.PUZZLE_MISTAKE_INTERLEAVE = bool(settings["puzzle_mistake_interleave"])
-    if "local_llm_base_url" in settings:
-        config.LOCAL_LLM_BASE_URL = (settings["local_llm_base_url"] or "").strip()
-    if "local_llm_model" in settings:
-        config.LOCAL_LLM_MODEL = (settings["local_llm_model"] or "").strip()
-    if "local_llm_api_key" in settings:
-        config.LOCAL_LLM_API_KEY = (settings["local_llm_api_key"] or "").strip()
-    if "local_llm_api_key_header" in settings:
-        config.LOCAL_LLM_API_KEY_HEADER = (settings["local_llm_api_key_header"] or "").strip()
-    if "anthropic_api_key" in settings:
-        config.ANTHROPIC_API_KEY = (settings["anthropic_api_key"] or "").strip()
-    if "anthropic_model" in settings:
-        config.ANTHROPIC_MODEL = (settings["anthropic_model"] or "").strip()
-    if "codex_enabled" in settings:
-        config.CODEX_ENABLED = bool(settings["codex_enabled"])
-    if "codex_model" in settings:
-        config.CODEX_MODEL = (settings["codex_model"] or "").strip()
-    if "web_host" in settings:
-        # The server is already bound by the time a live save happens, so this only takes effect
-        # on the next launch (apply_saved() reads it before uvicorn binds); still applied live so
-        # effective() reflects it immediately for the Settings panel. An unusable value (only possible
-        # by hand-editing settings.json; the API rejects it) falls back to loopback so the app starts.
-        host = config.normalize_web_host(settings["web_host"])
-        if host is None:
-            print(
-                f"[chess-settings] ignoring invalid web_host {settings['web_host']!r}; using 127.0.0.1",
-                file=sys.stderr,
-                flush=True,
-            )
-            host = "127.0.0.1"
-        config.WEB_HOST = host
+    for key, setting in SETTINGS.items():
+        if key in settings and setting.parse:
+            try:
+                setattr(config, setting.attr, setting.parse(settings[key]))
+            except (ValueError, TypeError):
+                pass
 
 
 def apply_saved(data_dir: Optional[str] = None) -> dict:
@@ -213,36 +176,18 @@ def apply_saved(data_dir: Optional[str] = None) -> dict:
 
 
 def effective() -> dict:
-    """The current effective values (as raw strings) for the Settings form."""
-    return {
-        "username": config.LICHESS_USERNAME or "",
-        "chesscom_username": config.CHESSCOM_USERNAME or "",
-        "chesscom_sync": config.CHESSCOM_SYNC_ENABLED,
-        "chesscom_sync_max": str(config.CHESSCOM_SYNC_MAX),
-        "aliases": config.USERNAME_ALIASES_RAW,
-        "lichess_token": config.LICHESS_TOKEN or "",
-        "profile_recent": str(config.PROFILE_RECENT_WINDOW),
-        "profile_lifetime": "all" if config.PROFILE_LIFETIME is None else str(config.PROFILE_LIFETIME),
-        "player_elo": "" if config.PLAYER_ELO is None else str(config.PLAYER_ELO),
-        "stockfish_path": config.STOCKFISH_PATH or "",
-        "sweep_depth": config.SWEEP_DEPTH,
-        "coach_ai_auto": config.COACH_AI_AUTO,
-        "coach_ai_persist": config.COACH_AI_PERSIST,
-        "show_game_rating": config.SHOW_GAME_RATING,
-        "personalize_history": config.PERSONALIZE_HISTORY,
-        "puzzle_animations": config.PUZZLE_ANIMATIONS,
-        "puzzle_auto_advance": config.PUZZLE_AUTO_ADVANCE,
-        "puzzle_mistake_interleave": config.PUZZLE_MISTAKE_INTERLEAVE,
-        "local_llm_base_url": config.LOCAL_LLM_BASE_URL or "",
-        "local_llm_model": config.LOCAL_LLM_MODEL or "",
-        "local_llm_api_key": config.LOCAL_LLM_API_KEY or "",
-        "local_llm_api_key_header": config.LOCAL_LLM_API_KEY_HEADER or "",
-        "anthropic_api_key": config.ANTHROPIC_API_KEY or "",
-        "anthropic_model": config.ANTHROPIC_MODEL or "",
-        "codex_enabled": config.CODEX_ENABLED,
-        "codex_model": config.CODEX_MODEL or "",
-        "web_host": config.WEB_HOST or "127.0.0.1",
-    }
+    """The current effective values for the Settings form: on/off as booleans, the rest as text."""
+    values = {}
+    for key, setting in SETTINGS.items():
+        value = getattr(config, setting.attr)
+        if setting.parse is not bool:
+            value = "" if value is None else str(value)
+        values[key] = value
+    if config.PROFILE_LIFETIME is None:
+        values["profile_lifetime"] = "all"
+    values["sweep_depth"] = config.SWEEP_DEPTH  # a number, unlike the others
+    values["web_host"] = values["web_host"] or "127.0.0.1"
+    return values
 
 
 def update(patch: dict, data_dir: Optional[str] = None) -> dict:
