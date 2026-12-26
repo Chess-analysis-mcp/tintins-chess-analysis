@@ -1,0 +1,88 @@
+/* The Settings dialog and the first-run prompt, which share their backdrop and card. */
+.firstrun-overlay {
+  position: fixed; inset: 0; z-index: 100;
+  display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.6);
+}
+.firstrun-card {
+  display: flex; flex-direction: column; gap: 12px; width: min(380px, 90vw); padding: 24px 26px;
+  background: var(--panel); border: 1px solid #393d47; border-radius: 18px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+.firstrun-card h2 { margin: 0; font-size: 18px; }
+.firstrun-card p { margin: 0; font-size: 13px; }
+.firstrun-card button[type="submit"] {
+  padding: 9px 12px; border: none; border-radius: 6px; background: var(--accent); color: #fff; font-size: 14px; font-weight: 600;
+}
+
+/* A fixed height, so the card never resizes between tabs: the tab bar stays pinned at the top and the
+   actions at the bottom, while only the content scrolls. */
+.settings-card { width: min(600px, 95vw); height: min(750px, 92dvh); overflow: hidden; }
+.settings-card h2 { font-size: 22px; }
+.set-tabs { display: flex; flex-wrap: wrap; flex: none; gap: 2px; border-bottom: 1px solid #3a372f; }
+.set-tab-btn {
+  margin-bottom: -1px; padding: 7px 12px; border: none; border-bottom: 2px solid transparent;
+  background: none; color: var(--muted); font-size: 13px; font-weight: 600;
+}
+.set-tab-btn:hover, .set-tab-btn.active { color: var(--text); }
+.set-tab-btn.active { border-bottom-color: var(--accent); }
+.set-tab-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.set-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
+.set-panel { display: none; flex-direction: column; gap: 14px; }
+.set-panel.active { display: flex; }
+
+/* --- fields (base.css has the look of text fields) --- */
+.set-field { display: flex; flex-direction: column; gap: 5px; }
+.settings-card .set-field { gap: 8px; }
+.set-label { font-size: 13px; font-weight: 600; }
+.settings-card .set-label { font-size: 15px; }
+.set-opt { font-weight: 400; color: var(--muted); font-size: 12px; }
+.set-field :is(input, select) { width: 100%; }
+.set-field :is(input, select):focus { outline: none; }
+.firstrun-card :is(input[type="text"], select):focus { border-color: var(--accent); }
+.set-field input[type="range"] { padding: 0; border: none; background: none; accent-color: var(--accent); cursor: pointer; }
+.set-slider-ends { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
+.set-check { cursor: pointer; }
+.set-check input { width: auto; margin: 0; flex: none; accent-color: var(--accent); cursor: pointer; }
+.set-check-row { display: flex; align-items: center; gap: 8px; }
+.set-hint { font-size: 11.5px; color: #aeb4c2; line-height: 1.5; }
+p.set-hint { margin: 6px 0 0; font-size: 13px; }
+/* The longer explanations live in a collapsed "More info", so the panel stays short. */
+.set-more summary {
+  cursor: pointer; list-style: none; user-select: none; font-size: 11.5px; color: var(--muted); width: fit-content;
+}
+.set-more summary::before { content: "▸ "; }
+.set-more[open] summary::before { content: "▾ "; }
+
+/* --- each optional AI provider: one collapsible row (name, one-liner, "On" badge), fields inside --- */
+.set-ai-opt { border: 1px solid var(--edge); border-radius: 8px; }
+.set-ai-opt summary { color: var(--blue); }
+.set-more summary:hover { color: var(--text); }
+.set-ai-opt > summary {
+  display: flex; align-items: baseline; gap: 8px; padding: 8px 10px; cursor: pointer; list-style: none; user-select: none;
+}
+.settings-card summary::-webkit-details-marker { display: none; }
+.set-ai-opt > summary::before { content: "▸"; color: var(--muted); font-size: 11px; }
+.set-ai-opt[open] > summary::before { content: "▾"; }
+.set-ai-opt > summary .set-opt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.set-ai-name { font-size: 13px; font-weight: 600; color: var(--text); white-space: nowrap; }
+.set-ai-on {
+  align-self: center; padding: 1px 7px; border-radius: 999px;
+  background: var(--accent); color: #fff; font-size: 10.5px; font-weight: 700;
+}
+.set-ai-body { display: flex; flex-direction: column; gap: 6px; padding: 0 10px 10px; }
+.set-ai-body .set-check-row { font-size: 13px; }
+#connection-state { color: var(--blue); }
+.set-llm-row { display: flex; align-items: center; gap: 10px; margin: 2px 0; }
+.set-llm-row .linklike { white-space: nowrap; }
+.set-sub { display: flex; align-items: center; gap: 8px; }
+.set-sub-label { font-size: 12px; color: var(--muted); width: 62px; flex: none; }
+.set-sub :is(input, select) { flex: 1; }
+
+.set-actions { display: flex; align-items: center; justify-content: flex-end; gap: 14px; margin-top: 4px; }
+.set-actions button[type="submit"] { padding: 10px 16px; border-radius: 9px; background: #197adf; }
+#settings-status:empty { display: none; }
+
+@media (max-width: 540px) {
+  .settings-card { padding: 13px; }
+  .set-tabs { overflow-x: auto; }
+  .set-tab-btn { white-space: nowrap; }
+}

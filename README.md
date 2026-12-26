@@ -512,7 +512,7 @@ server/
   mcp_server.py      # MCP tools; boots the web server in a background thread
   ai_coach.py        # chess prompts for the AI (core/ai.py picks the provider and calls it)
   web/               # FastAPI app + board/chat/puzzle routes + uvicorn runner
-frontend/            # no-build single page (index.html + main.js + styles.css, vendored chessground)
+frontend/            # no-build single page (index.html + main.js + one stylesheet per area, vendored chessground)
 scripts/             # run_web.py (standalone board), validation/smoke scripts
 docs/examples/       # a complete game and four short sacrifice studies
 tests/               # pytest suite

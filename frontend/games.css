@@ -1,0 +1,121 @@
+/* The Games panel: saved games, Lichess and Chess.com, pasting a PGN, and Insights. */
+#history-col { flex: 0 0 var(--library); gap: 12px; }
+body.history-hidden #history-col { display: none; }
+/* While a .pgn file is dragged over it. */
+#history-col.drag-over { outline: 2px dashed var(--accent); outline-offset: -4px; }
+
+.hist-head { display: flex; align-items: center; flex-wrap: wrap; }
+.hist-head h2 { font-size: 19px; margin: 0 auto 0 0; letter-spacing: -.4px; }
+#history-count { font-size: 14px; margin-left: 4px; color: var(--muted); font-weight: 500; }
+#library-sync {
+  padding: 6px 9px; border: 0; border-radius: 8px;
+  background: #19324c; color: var(--blue); font-size: 13px; font-weight: 600; white-space: nowrap;
+}
+#library-sync:disabled { opacity: .55; }
+#insights-toggle { color: var(--blue); }
+#insights-toggle:hover { background: #292e37; color: white; }
+.hist-x { font-size: 22px; line-height: 1; padding: 5px; }
+.hist-x:hover { color: var(--text); }
+.seg { padding: 3px; gap: 0; overflow: hidden; }
+.seg button { padding: 7px 3px; font-size: clamp(11px, .78vw, 14px); }
+
+/* --- finding games --- */
+#history-col input:focus { border-color: var(--accent); }
+.lichess-form { display: flex; flex-direction: column; gap: 6px; }
+.lichess-row { display: flex; gap: 6px; }
+.lichess-row input { flex: 1; }
+.lichess-row input:focus, .paste-form textarea:focus, #paste-username:focus { outline: none; }
+.lichess-form button, #paste-upload {
+  padding: 6px 10px; border: 1px solid #000; border-radius: 8px;
+  background: var(--panel2); color: var(--text); font-size: 13px;
+}
+.set-as-me { align-self: flex-start; }
+.set-as-me:disabled { opacity: 0.6; }
+.chesscom-hint {
+  margin: 8px 0 0; padding: 8px 10px; border-radius: 8px; background: rgba(127, 127, 127, 0.08);
+  color: var(--muted); font-size: 12.5px; line-height: 1.45;
+}
+.chesscom-hint button.linklike { color: var(--blue); font-size: inherit; }
+.paste-form { display: flex; flex-direction: column; gap: 8px; }
+.paste-form textarea {
+  width: 100%; resize: vertical; line-height: 1.4; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.paste-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.paste-side { font-size: 12.5px; color: var(--muted); }
+.paste-side select { margin-left: 4px; }
+#paste-upload { font-size: 12.5px; }
+.paste-form button[type="submit"] {
+  padding: 6px 14px; border: none; border-radius: 8px; background: var(--accent); color: #fff; font-size: 13px; font-weight: 600;
+}
+#paste-username { width: 100%; }
+#game-search { flex: none; width: 100%; }
+.hist-status { min-height: 0; color: var(--muted); font-size: 12.5px; }
+.hist-status:empty { display: none; }
+
+/* --- the list --- */
+.history { list-style: none; margin: 0; padding: 0; flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.history li {
+  padding: 14px 6px; border-bottom: 1px solid #2e3138; cursor: pointer; font-size: 13px; overflow-wrap: anywhere;
+}
+.history li:has(.record-main) { display: grid; grid-template-columns: 26px minmax(0,1fr) auto; align-items: center; gap: 10px; }
+.history li:hover { background: #262930; border-radius: 8px; }
+.history li.selected { background: #1c3048; border-radius: 9px; box-shadow: inset 3px 0 #308cf1; }
+.history li.disabled { cursor: default; opacity: 0.5; }
+.history li.load-more { color: var(--blue); text-align: center; font-weight: 600; }
+.history small { color: #aeb5c0; font-size: 12px; font-weight: 450; line-height: 1.6; }
+/* a reviewed or saved game */
+.record-result {
+  width: 24px; height: 26px; border-radius: 6px; font-size: 12px; display: grid;
+  place-items: center; background: #343842; color: #d5dae4; font-weight: 700;
+}
+.win .record-result { color: #64e3a8; background: #174033; }
+.loss .record-result { color: #ff8891; background: #48232c; }
+.record-main { min-width: 0; }
+.record-main > *, .record-score small { display: block; }
+.record-main strong, .record-score { color: var(--text); font-size: 15px; font-weight: 650; }
+.record-score { text-align: right; }
+.record-main .record-opening { color: #969eaf; }
+/* a game on Lichess or Chess.com */
+.h-title { font-weight: 600; display: flex; justify-content: space-between; gap: 8px; }
+.h-sub { color: var(--muted); font-size: 12px; margin-top: 3px; }
+.history .source-badge {
+  display: block; width: max-content; margin: 4px 0 0 auto; padding: 1px 5px; border-radius: 5px;
+  background: #343947; color: #d5ddf3; font-size: 10px; font-weight: 650; letter-spacing: .1px; line-height: 1.45;
+}
+.history .source-badge.chesscom { background: #233d32; color: #91dfaf; }
+.history .source-badge.lichess { background: #313454; color: #c6caff; }
+
+/* --- Insights: in place of everything below the heading --- */
+#history-col.show-insights > :not(.hist-head, #insights) { display: none !important; } /* the forms are shown inline */
+.insights { overflow-y: auto; }
+.insights-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; padding-bottom: 9px; }
+.insights-head h2 { font-size: 15px; margin: 0; }
+.insights-body { font-size: 13px; }
+.insights-body h3 { margin: 10px 0 4px; color: var(--muted); font-size: 12.5px; text-transform: uppercase; letter-spacing: 0.4px; }
+.ins-stat { margin: 3px 0; }
+.ins-list { list-style: none; margin: 0; padding: 0; }
+.ins-list li {
+  display: flex; justify-content: space-between; gap: 8px; margin-bottom: 4px; padding: 5px 8px;
+  background: var(--panel); border-radius: 5px;
+}
+
+@media (min-width: 1900px) {
+  .seg button { font-size: 16px; }
+  .history li { padding: 17px 12px; }
+  .record-main strong, .record-score { font-size: 17px; }
+  .history small { font-size: 15px; }
+}
+/* Too narrow for three columns: a drawer that slides in from the right. */
+@media (max-width: 1400px) {
+  #history-col {
+    position: fixed; top: 0; right: 0; z-index: 95; width: min(425px, 94vw); height: 100dvh;
+    border-radius: 18px 0 0 18px; transition: transform 0.22s ease;
+  }
+  body.history-hidden #history-col { display: flex; visibility: hidden; transform: translateX(100%); }
+  body:not(.history-hidden) #history-col { box-shadow: -12px 0 80px #000b; }
+  .seg button { font-size: 13px; }
+}
+@media (max-width: 900px) {
+  .seg { overflow-x: auto; }
+  .seg button { font-size: 12px; }
+}
