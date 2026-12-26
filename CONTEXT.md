@@ -12,6 +12,10 @@ _Avoid_: Record, import
 The analysis of one game from one player's side. A game can have two reviews, one per side.
 _Avoid_: Analysis, report
 
+**Trial review**:
+A one-off look at a game using a different skill level from the user's own. It is shown but never saved. A game with no review yet also gets a normal one, and only that one counts in history and stats.
+_Avoid_: Custom review, second review
+
 **Reviewed side**:
 The colour a review is about. It is not necessarily the user's own colour.
 _Avoid_: You, player
@@ -34,3 +38,7 @@ _Avoid_: Rating, performance, Elo
 
 **Variant**:
 A game played under rules or a starting setup other than standard chess, such as Chess960.
+
+**Solved after a miss**:
+A puzzle where the right move was found after a wrong one. For the rating it counts as a miss.
+_Avoid_: Failed, solved with hints
