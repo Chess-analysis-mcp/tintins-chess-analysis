@@ -23,6 +23,7 @@ let currentMistake = -1;
 let anchorNode = 0; // the position before that mistake
 
 let exploring = false; // playing other moves than the game's
+let variation = []; // those moves, while the puzzles have the board
 let verdict = null; // on the move just tried: "pending", the engine's judgement or { error }
 let refutation = []; // arrows that come with the verdict
 let shownEval = {}; // what the evaluation bar shows, from White's side, like a node of the timeline
@@ -155,11 +156,23 @@ function gameLink(url) {
 
 // --- the position ----------------------------------------------------------------------------------
 
-// Give the board to the puzzles, or take it back and carry on where the user was in the game.
+// Give the board to the puzzles, or take it back and carry on where the user was.
 export function showReviewScreen(on) {
   onScreen = on;
-  if (on) show();
-  else searchGen++;
+  if (!on) {
+    searchGen++;
+    variation = exploring ? chess.history() : [];
+  } else if (exploring) {
+    loadPosition();
+    variation.forEach((san) => chess.move(san));
+    renderPosition();
+    refreshEngineLines();
+  } else show();
+}
+
+function loadPosition() {
+  if (timeline.length) chess.load(timeline[cur].fen);
+  else chess.reset();
 }
 
 function gotoNode(n) {
@@ -177,8 +190,7 @@ function show() {
   const move = timeline[describedMove()];
   moveInQuestion = { fen: (move || timeline[cur])?.fen || null, san: move?.move_san || null };
   if (!onScreen) return;
-  if (timeline.length) chess.load(timeline[cur].fen);
-  else chess.reset();
+  loadPosition();
   shownEval = timeline[cur] || {};
   renderPosition();
   refreshEngineLines();
@@ -368,7 +380,7 @@ export async function playMove(from, to, promotion = "q") {
 
   const res = await postJson("/api/evaluate", { fen, move: uci }).catch(() => (
     { error: "Couldn't evaluate that move — the engine may be busy or restarting. Try again." }));
-  if (asked !== moveInQuestion || !onScreen) return;
+  if (asked !== moveInQuestion) return;
   verdict = res.move || { error: res.error };
   if (res.move) {
     shownEval = { win_white: color === "white" ? res.move.win_after : 100 - res.move.win_after };
@@ -386,7 +398,7 @@ async function undoMove() {
   renderPosition();
   refreshEngineLines();
   const res = await postJson("/api/best-move", { fen: asked.fen }).catch(() => null);
-  if (!res || res.error || asked !== moveInQuestion || !onScreen) return;
+  if (!res || res.error || asked !== moveInQuestion) return;
   const white = res.side_to_move === "white";
   const mate = res.eval?.startsWith("#") ? parseInt(res.eval.slice(1), 10) : null;
   shownEval = { win_white: white ? res.win_percent : 100 - res.win_percent, mate_white: white ? mate : -mate };
