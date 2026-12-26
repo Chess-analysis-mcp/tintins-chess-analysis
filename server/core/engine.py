@@ -57,7 +57,8 @@ class _EnginePool:
         self._pool: Queue[chess.engine.SimpleEngine] = Queue()
         self._lock = threading.Lock()
         self._started = False
-        self._cache: dict[tuple[str, int, int], AnalysisResult] = {}
+        self.name: str | None = None
+        self._cache: dict[tuple[str, int, int, bool], AnalysisResult] = {}
 
     def _spawn_one(self) -> chess.engine.SimpleEngine:
         """Start and configure one Stockfish process."""
@@ -66,6 +67,7 @@ class _EnginePool:
         except FileNotFoundError as exc:
             raise RuntimeError(config.stockfish_install_hint()) from exc
         eng.configure({"Threads": config.ENGINE_THREADS, "Hash": config.ENGINE_HASH_MB})
+        self.name = eng.id.get("name")
         return eng
 
     def _ensure_started(self) -> None:
@@ -84,17 +86,18 @@ class _EnginePool:
         *,
         depth: int = config.DEFAULT_DEPTH,
         multipv: int = 1,
+        chess960: bool = False,
     ) -> AnalysisResult:
         multipv = max(1, multipv)
         # Normalise FEN for stable cache keys (en passant / move counters matter to
         # the engine, so keep the full FEN as-is).
-        key = (fen, depth, multipv)
+        key = (fen, depth, multipv, chess960)
         cached = self._cache.get(key)
         if cached is not None:
             return cached
 
         self._ensure_started()
-        board = chess.Board(fen)
+        board = chess.Board(fen, chess960=chess960)
         # A pooled engine whose process has died (crash, OOM, a stray `pkill stockfish`)
         # raises EngineTerminatedError on use. If we just put it back, it poisons every
         # later call. So on an engine-level failure we discard the broken process, spawn a
@@ -106,7 +109,8 @@ class _EnginePool:
             eng = self._pool.get()
             try:
                 infos = eng.analyse(
-                    board, chess.engine.Limit(depth=depth), multipv=multipv
+                    board, chess.engine.Limit(depth=depth), multipv=multipv,
+                    game=getattr(_REVIEW, "game", None),
                 )
             except chess.engine.EngineError as exc:
                 last_exc = exc
@@ -153,11 +157,23 @@ class _EnginePool:
 
 # Process-wide singleton pool.
 _POOL = _EnginePool()
+_REVIEW = threading.local()
 
 
-def analyse(fen: str, *, depth: int = config.DEFAULT_DEPTH, multipv: int = 1) -> AnalysisResult:
+def new_game() -> None:
+    """Tell UCI to start a new game instead of inheriting the last game's search."""
+    _REVIEW.game = object()
+
+
+def engine_name() -> str | None:
+    return _POOL.name
+
+
+def analyse(
+    fen: str, *, depth: int = config.DEFAULT_DEPTH, multipv: int = 1, chess960: bool = False
+) -> AnalysisResult:
     """Analyse a FEN at fixed depth. Cached and reproducible."""
-    return _POOL.analyse(fen, depth=depth, multipv=multipv)
+    return _POOL.analyse(fen, depth=depth, multipv=multipv, chess960=chess960)
 
 
 def shutdown() -> None:

@@ -153,7 +153,8 @@ def test_cache_hit_missing_from_history_is_recorded(data_dir, monkeypatch):
 def test_cache_hit_already_in_history_is_not_rerecorded(data_dir, monkeypatch):
     monkeypatch.setattr(config, "HISTORY_ENABLED", True)
     sess = _sess()
-    history.append_record({"game_id": history._game_id(sess), "reviewed_side": "white"})
+    history.append_record({"game_id": history._game_id(sess), "reviewed_side": "white",
+                           "scoring_version": history.SCORING_VERSION})
     monkeypatch.setattr(jobs.analysis_cache, "load", lambda *a, **k: sess)
     recorded = []
     monkeypatch.setattr(jobs.history, "record_game", lambda s, *a, **k: recorded.append(s))

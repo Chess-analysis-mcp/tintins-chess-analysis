@@ -7,6 +7,7 @@ change with a side effect — a new Stockfish path, which is validated then trig
 from __future__ import annotations
 
 import shutil
+from typing import Literal
 
 import httpx
 from fastapi import APIRouter, Request
@@ -46,8 +47,10 @@ class SettingsPatch(BaseModel):
     profile_lifetime: str | None = None
     player_elo: str | None = None
     stockfish_path: str | None = None
+    sweep_depth: Literal[14, 16, 18, 20] | None = None
     coach_ai_auto: bool | None = None
     coach_ai_persist: bool | None = None
+    show_game_rating: bool | None = None
     personalize_history: bool | None = None
     puzzle_animations: bool | None = None
     puzzle_auto_advance: bool | None = None

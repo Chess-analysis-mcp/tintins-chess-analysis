@@ -124,6 +124,8 @@ def get_app_config() -> dict:
         "puzzle_animations": config.PUZZLE_ANIMATIONS,  # play the puzzle solve/miss board animations?
         "puzzle_auto_advance": config.PUZZLE_AUTO_ADVANCE,  # auto-load the next puzzle after a solve?
         "current_version": config.APP_VERSION,  # for the update notice (cheap, local)
+        "history_enabled": config.HISTORY_ENABLED,
+        "sweep_depth": config.SWEEP_DEPTH,
         # Is the in-browser AI served by a local LLM (works offline) vs. Claude over the network?
         # Drives the offline banner's wording (AI still works offline only with a local LLM).
         "local_llm": local_llm.is_enabled(),
@@ -210,6 +212,7 @@ def best_moves(body: BestMovesBody) -> JSONResponse:
     moves = [
         {
             "uci": ln["line_uci"][0],
+            "line": ln.get("line_san", [])[:8],
             "san": ln["line_san"][0] if ln.get("line_san") else None,
             "win_percent": ln["win_percent"],
             "eval": ln["eval"],

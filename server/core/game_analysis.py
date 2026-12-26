@@ -18,18 +18,24 @@ import chess
 import chess.pgn
 
 from server import config
-from server.core import engine, history
+from server.core import engine, history, openings
 from server.core.evaluation import (
     aggregate_accuracy,
     classify,
     classify_speed,
+    cp_from_win_percent,
     move_accuracy,
+    performance_rating,
     thresholds_for_elo,
     thresholds_for_speed,
     time_control_clock,
     win_percent_from_score,
 )
 from server.core.session import MoveReview, ReviewSession
+
+
+class UnsupportedGame(ValueError):
+    """A game that can never be reviewed (a variant), so trying again won't help."""
 
 
 @dataclass
@@ -51,7 +57,7 @@ def _signed_cp(cp: int | None, mate: int | None) -> float:
 
 def _evaluate_position(board: chess.Board, *, depth: int) -> _PosEval:
     """Evaluate `board` from the side-to-move's perspective, handling terminal cases."""
-    outcome = board.outcome(claim_draw=True)
+    outcome = board.outcome(claim_draw=False)
     if outcome is not None:
         if outcome.winner is None:  # draw of any kind
             return _PosEval(win_stm=50.0, cp_stm=0.0, best_pv_uci=[], is_terminal=True)
@@ -61,7 +67,7 @@ def _evaluate_position(board: chess.Board, *, depth: int) -> _PosEval:
         cp = float(config.MATE_SCORE_CP) if side_to_move_won else float(-config.MATE_SCORE_CP)
         return _PosEval(win_stm=win, cp_stm=cp, best_pv_uci=[], is_terminal=True)
 
-    res = engine.analyse(board.fen(), depth=depth, multipv=1)
+    res = engine.analyse(board.fen(), depth=depth, multipv=1, chess960=board.chess960)
     best = res.best
     return _PosEval(
         win_stm=win_percent_from_score(best.cp, best.mate),
@@ -70,6 +76,40 @@ def _evaluate_position(board: chess.Board, *, depth: int) -> _PosEval:
         best_pv_uci=list(best.pv_uci),
         is_terminal=False,
     )
+
+
+def _drawn_at_end(board: chess.Board, result: str) -> bool:
+    """Did the game end here as a draw by repetition or the fifty-move rule?
+
+    Only for the final position: mid-game, a draw that could be claimed is not a draw yet.
+    """
+    return result == "1/2-1/2" and (board.is_repetition(3) or board.is_fifty_moves())
+
+
+def _grade(
+    before: chess.Board, move: chess.Move, best_uci: str | None, win_before: float,
+    win_after: float, *, book: bool, thresholds, ends_in_draw: bool = False,
+) -> dict:
+    """Judge one move from the mover's win chances before and after it."""
+    raw_drop = win_before - win_after
+    forced = before.legal_moves.count() == 1
+    # Fixed-depth searches can disagree after playing the recommendation. Preserve the raw
+    # difference on the graph without penalising the player. The engine doesn't see repetitions
+    # though, so a "best" move that throws away a win by completing one still counts.
+    optimal = forced or (move.uci() == best_uci and not (ends_in_draw and raw_drop >= 5))
+    drop = 0.0 if optimal else raw_drop
+    classification = "best" if optimal else classify(win_before, win_after, thresholds=thresholds)
+    if classification == "best" and not optimal:
+        classification = "good"
+    return {
+        "classification": classification,
+        "forced": forced,
+        "accuracy": 100.0 if optimal else move_accuracy(win_before, win_after),
+        "drop": drop,
+        # Ignore trivial conversions / hopeless positions unless the move actually surrendered a
+        # meaningful chance. Keep real opening errors.
+        "decision": not forced and (drop >= 5 or (not book and 5 < win_before < 95)),
+    }
 
 
 def _pv_to_san(board: chess.Board, pv_uci: list[str], *, max_plies: int = 12) -> list[str]:
@@ -146,18 +186,6 @@ def _resolve_review_elo(
     return None, None
 
 
-def _depth_for_elo(elo: float | None) -> int:
-    """Deepen the sweep for stronger players so small win%-drop cutoffs aren't just noise."""
-    base = config.SWEEP_DEPTH
-    if elo is None:
-        return base
-    if elo >= 2300:
-        return max(base, 20)
-    if elo >= 1900:
-        return max(base, 18)
-    return base
-
-
 def analyze_game(
     pgn: str,
     player: str = "auto",
@@ -171,7 +199,7 @@ def analyze_game(
 
     Mistake thresholds adapt to skill: pass `elo` (normalized scale) or a named `sensitivity`
     ("casual"/"default"/"strong"/"master"), else the reviewed side's Elo is read from the PGN
-    (normalized for the detected platform). Stronger -> smaller win%-drop cutoffs + deeper sweep.
+    (normalized for the detected platform). Only coaching labels adapt to rating.
 
     `on_progress(done, total)` is called after each position is evaluated (the slow, ~linear part
     of the sweep), so a caller can drive a progress bar. Best-effort: exceptions in the callback
@@ -182,6 +210,15 @@ def analyze_game(
         raise ValueError("Could not parse a game from the provided PGN.")
 
     headers = dict(game.headers)
+    try:
+        board = game.board()
+    except ValueError:  # a variant python-chess doesn't know, or an unusable starting position
+        board = None
+    if board is None or board.uci_variant != "chess":
+        raise UnsupportedGame(
+            f"This is a {headers['Variant']} game. Only standard chess and Chess960 can be reviewed."
+            if headers.get("Variant") else "This game starts from a position that isn't valid."
+        )
     me = resolve_player(headers, player)
     my_turn = chess.WHITE if me == "white" else chess.BLACK
 
@@ -190,12 +227,11 @@ def analyze_game(
     # Cutoffs adapt to BOTH skill (Elo) and mode: faster time controls are more forgiving,
     # slower ones stricter, with blitz as the unchanged anchor.
     thresholds = thresholds_for_speed(thresholds_for_elo(review_elo), speed)
-    depth = depth or _depth_for_elo(review_elo)
+    depth = depth or config.SWEEP_DEPTH
 
     # Replay the mainline, collecting (board_before, move) pairs plus each move's remaining
     # clock from [%clk] comments (None when the PGN has no clocks). We still ignore NAGs and
     # variations by only following the first variation (== the mainline).
-    board = game.board()
     steps: list[tuple[chess.Board, chess.Move]] = []
     clocks: list[float | None] = []  # remaining seconds for the side that just moved, per ply
     node = game
@@ -215,6 +251,7 @@ def analyze_game(
     # the slow part of the sweep (one fixed-depth engine call per ply ⇒ roughly linear time), so
     # we report progress here for the web board's progress bar.
     pos_evals: list[_PosEval] = []
+    engine.new_game()
     total_positions = len(steps) + 1
 
     def _report(done: int) -> None:
@@ -230,10 +267,15 @@ def analyze_game(
         _report(len(pos_evals))
     pos_evals.append(_evaluate_position(final_board, depth=depth))
     _report(len(pos_evals))
+    drawn = _drawn_at_end(final_board, headers.get("Result", "*"))
+    if drawn:
+        pos_evals[-1] = _PosEval(win_stm=50.0, cp_stm=0.0, best_pv_uci=[], is_terminal=True)
 
     all_my_moves: list[MoveReview] = []
     white_accs: list[float] = []
     black_accs: list[float] = []
+    decisions: dict[str, list[float]] = {"white": [], "black": []}
+    annotations = []
 
     for i, (before, move) in enumerate(steps):
         mover_is_white = before.turn == chess.WHITE
@@ -245,19 +287,33 @@ def analyze_game(
         win_after = 100.0 - eval_next.win_stm
         cp_before = eval_at.cp_stm
         cp_after = -eval_next.cp_stm
-        acc = move_accuracy(win_before, win_after)
+        best_uci = eval_at.best_pv_uci[0] if eval_at.best_pv_uci else None
+        side = "white" if mover_is_white else "black"
+        after = steps[i + 1][0] if i + 1 < len(steps) else final_board
+        book = i < 30 and openings.is_named_position(after)
+        grade = _grade(
+            before, move, best_uci, win_before, win_after, book=book,
+            thresholds=thresholds if before.turn == my_turn else None,
+            ends_in_draw=drawn and i == len(steps) - 1,
+        )
+        acc, drop, classification = grade["accuracy"], grade["drop"], grade["classification"]
+        if grade["decision"]:
+            decisions[side].append(acc)
 
         if mover_is_white:
             white_accs.append(acc)
         else:
             black_accs.append(acc)
 
+        annotations.append({
+            "classification": classification, "forced": grade["forced"], "book": book,
+            "accuracy": round(acc, 1), "clock": clocks[i],
+            "win_loss": round(max(0.0, drop), 2),
+            "line": _pv_to_san(before, eval_at.best_pv_uci, max_plies=8),
+            "phase": history._phase(before.fen(), before.fullmove_number),
+        })
         if before.turn != my_turn:
-            continue  # only build full reviews for my moves
-
-        best_uci = eval_at.best_pv_uci[0] if eval_at.best_pv_uci else move.uci()
-        is_best = move.uci() == best_uci
-        classification = classify(win_before, win_after, is_best=is_best, thresholds=thresholds)
+            continue
 
         best_line_san = _pv_to_san(before, eval_at.best_pv_uci)
         best_move_san = best_line_san[0] if best_line_san else before.san(move)
@@ -300,7 +356,7 @@ def analyze_game(
             eval_after=round(cp_after, 1),
             win_before=round(win_before, 1),
             win_after=round(win_after, 1),
-            win_swing=round(win_before - win_after, 1),
+            win_swing=round(drop, 1),
             classification=classification,
             best_move_san=best_move_san,
             best_line_uci=eval_at.best_pv_uci[:12],
@@ -318,6 +374,8 @@ def analyze_game(
     ]
 
     timeline = _build_timeline(steps, pos_evals, final_board, all_my_moves, mistakes, my_turn)
+    for node, annotation in zip(timeline, annotations):
+        node.update(annotation)
 
     session = ReviewSession(
         pgn=pgn,
@@ -327,6 +385,9 @@ def analyze_game(
         speed=speed,
         accuracy_white=round(aggregate_accuracy(white_accs), 1),
         accuracy_black=round(aggregate_accuracy(black_accs), 1),
+        performance={side: performance_rating(accs) for side, accs in decisions.items()},
+        decisions={side: len(accs) for side, accs in decisions.items()},
+        engine_name=engine.engine_name(),
         all_moves=all_my_moves,
         mistakes=mistakes,
         current_index=0,
@@ -336,7 +397,71 @@ def analyze_game(
         thresholds=list(thresholds),
         sweep_depth=depth,
     )
+    from .move_coach import annotate
+    annotate(session)
     return session
+
+
+def rescore(sess: ReviewSession) -> ReviewSession:
+    """Bring a review saved by an older version up to the current scoring, without the engine.
+
+    The win chances and best moves are already in the saved timeline. What it never stored (the
+    engine lines for the opponent's moves) stays missing until the game is analysed again.
+    """
+    game = chess.pgn.read_game(io.StringIO(sess.pgn))
+    mainline = list(game.mainline())
+    timeline = sess.timeline
+    if len(timeline) != len(mainline) + 1:
+        raise ValueError("The saved review doesn't match its game.")
+    reviews = {m.ply: m for m in sess.all_moves}
+    accuracies: dict[str, list[float]] = {"white": [], "black": []}
+    decisions: dict[str, list[float]] = {"white": [], "black": []}
+    board = game.board()
+    for i, played in enumerate(mainline):
+        node, following, move = timeline[i], timeline[i + 1], played.move
+        side = node["color"]
+        white = side == "white"
+        before = board.copy(stack=False)
+        board.push(move)
+        book = i < 30 and openings.is_named_position(board)
+        win = [n["win_white"] if white else 100.0 - n["win_white"] for n in (node, following)]
+        mine = reviews.get(i + 1)
+        grade = _grade(
+            before, move, node.get("best_uci"), *win, book=book,
+            thresholds=sess.thresholds if mine else None,
+            ends_in_draw=i == len(mainline) - 1 and _drawn_at_end(board, sess.result),
+        )
+        accuracies[side].append(grade["accuracy"])
+        if grade["decision"]:
+            decisions[side].append(grade["accuracy"])
+        node.update(
+            classification=grade["classification"], forced=grade["forced"], book=book,
+            accuracy=round(grade["accuracy"], 1), clock=played.clock(),
+            win_loss=round(max(0.0, grade["drop"]), 2), mistake_index=None,
+            phase=history._phase(before.fen(), before.fullmove_number),
+        )
+        if mine:
+            # My own moves saved the evaluation on both sides of them.
+            sign = 1 if white else -1
+            node["cp_white"], following["cp_white"] = mine.eval_before * sign, mine.eval_after * sign
+            node["line"] = mine.best_line_san[:8]
+            mine.classification = grade["classification"]
+            mine.accuracy = round(grade["accuracy"], 1)
+            mine.win_swing = round(grade["drop"], 1)
+    for node in timeline:  # a first or last position next to none of my moves
+        node.setdefault("cp_white", cp_from_win_percent(node["win_white"]))
+    sess.mistakes = [
+        m for m in sess.all_moves if m.classification in ("inaccuracy", "mistake", "blunder")
+    ]
+    for index, m in enumerate(sess.mistakes):
+        timeline[m.ply - 1]["mistake_index"] = index
+        m.comment = m.comment or _mistake_comment(
+            m.win_before, m.win_after, m.best_move_san, m.best_line_san, [])
+    sess.accuracy_white = round(aggregate_accuracy(accuracies["white"]), 1)
+    sess.accuracy_black = round(aggregate_accuracy(accuracies["black"]), 1)
+    sess.performance = {side: performance_rating(accs) for side, accs in decisions.items()}
+    sess.decisions = {side: len(accs) for side, accs in decisions.items()}
+    return sess
 
 
 def _win_white(pe: "_PosEval", turn: chess.Color) -> float:
@@ -374,6 +499,7 @@ def _build_timeline(
             "node": k,
             "fen": board.fen(),
             "win_white": round(_win_white(pos_evals[k], turn), 1),
+            "cp_white": pos_evals[k].cp_stm * (1 if turn == chess.WHITE else -1),
             "mate_white": _mate_white(pos_evals[k], turn),
             "color": "white" if turn == chess.WHITE else "black",
             "move_number": board.fullmove_number,
@@ -395,6 +521,8 @@ def _build_timeline(
                     "mistake_index": mistake_index_by_ply.get(ply),
                 }
             )
+        else:
+            node["line"] = _pv_to_san(board, pos_evals[k].best_pv_uci, max_plies=8)
         nodes.append(node)
     return nodes
 

@@ -31,8 +31,10 @@ KEYS = (
     "profile_lifetime",
     "player_elo",
     "stockfish_path",
+    "sweep_depth",
     "coach_ai_auto",
     "coach_ai_persist",
+    "show_game_rating",
     "personalize_history",
     "puzzle_animations",
     "puzzle_auto_advance",
@@ -68,6 +70,7 @@ SECRET_KEYS = (
 # field), but a different value is refused. See `server/web/routes_settings.py`.
 LOCAL_ONLY_KEYS = (
     "stockfish_path",
+    "sweep_depth",
     "local_llm_base_url",
     "local_llm_api_key_header",
     "codex_enabled",  # starts the Codex CLI on this machine, on the owner's ChatGPT plan
@@ -121,6 +124,8 @@ def save(settings: dict, data_dir: Optional[str] = None) -> None:
 
 def apply(settings: dict) -> None:
     """Override live `config` values from a settings dict (only the keys that are present)."""
+    if str(settings.get("sweep_depth")) in ("14", "16", "18", "20"):
+        config.SWEEP_DEPTH = int(settings["sweep_depth"])
     # Identity is composed from three fields together (Lichess handle, chess.com handle, other
     # accounts) so the canonical player_id + aliases stay coherent. Any field absent from the patch
     # keeps its current live value.
@@ -158,6 +163,8 @@ def apply(settings: dict) -> None:
         config.COACH_AI_AUTO = bool(settings["coach_ai_auto"])
     if "coach_ai_persist" in settings:
         config.COACH_AI_PERSIST = bool(settings["coach_ai_persist"])
+    if "show_game_rating" in settings:
+        config.SHOW_GAME_RATING = bool(settings["show_game_rating"])
     if "personalize_history" in settings:
         config.PERSONALIZE_HISTORY = bool(settings["personalize_history"])
     if "puzzle_animations" in settings:
@@ -218,8 +225,10 @@ def effective() -> dict:
         "profile_lifetime": "all" if config.PROFILE_LIFETIME is None else str(config.PROFILE_LIFETIME),
         "player_elo": "" if config.PLAYER_ELO is None else str(config.PLAYER_ELO),
         "stockfish_path": config.STOCKFISH_PATH or "",
+        "sweep_depth": config.SWEEP_DEPTH,
         "coach_ai_auto": config.COACH_AI_AUTO,
         "coach_ai_persist": config.COACH_AI_PERSIST,
+        "show_game_rating": config.SHOW_GAME_RATING,
         "personalize_history": config.PERSONALIZE_HISTORY,
         "puzzle_animations": config.PUZZLE_ANIMATIONS,
         "puzzle_auto_advance": config.PUZZLE_AUTO_ADVANCE,

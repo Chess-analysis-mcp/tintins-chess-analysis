@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 from server import config
 from server.core import openings
-from server.core.evaluation import Classification
+from server.core.evaluation import Classification, aggregate_accuracy
 
 
 class MoveReview(BaseModel):
@@ -34,7 +34,8 @@ class MoveReview(BaseModel):
     best_line_uci: list[str] = Field(default_factory=list)
     best_line_san: list[str] = Field(default_factory=list)
     accuracy: float
-    comment: str = ""  # engine-grounded prose explanation (mistakes only); no LLM/extra engine cost
+    comment: str = ""  # engine facts (mistakes only): win chances, better move and lines
+    explanation: str = ""  # plain-English sentence for people; the board shows it, the AI doesn't use it
     # Clock context (seconds), parsed from PGN [%clk] when present — both None if the PGN has no
     # clocks. clock_after = my remaining time after this move; opp_clock = opponent's remaining
     # at their previous move. Powers the time-trouble motif.
@@ -58,6 +59,10 @@ class ReviewSession(BaseModel):
     speed: str = "unknown"
     accuracy_white: float = 100.0
     accuracy_black: float = 100.0
+    performance: dict[str, int | None] = Field(default_factory=dict)
+    decisions: dict[str, int] = Field(default_factory=dict)
+    engine_name: Optional[str] = None
+    annotation_version: int = 0
     all_moves: list[MoveReview] = Field(default_factory=list)  # every move by `player`
     mistakes: list[MoveReview] = Field(default_factory=list)  # inaccuracy/mistake/blunder
     current_index: int = 0  # index into `mistakes`
@@ -109,12 +114,35 @@ def resolve_opening(sess: ReviewSession) -> str:
     return classified or (sess.headers.get("ECO") or "").strip()
 
 
+def user_side(sess: ReviewSession) -> Optional[str]:
+    """Which colour the user played, from their saved handles. None if they aren't in this game."""
+    try:
+        from server.core import history
+
+        is_me = history._me_matcher()[0]
+        platform = history._platform_from_headers(sess.headers)
+        sides = [s for s in ("white", "black") if is_me(sess.headers.get(s.capitalize(), ""), platform)]
+    except Exception:  # identity lookup must never break a review
+        return None
+    return sess.player if sess.player in sides else (sides[0] if sides else None)
+
+
 def summarize_session(sess: ReviewSession) -> dict:
     """Compact, JSON-friendly summary of a session.
 
     Shared by the MCP `analyze_game` tool and the web `GET /api/session` route so both
     surfaces present an identical mistake list.
     """
+    phases = {}
+    for phase in ("opening", "middlegame", "endgame"):
+        scores = {}
+        for color in ("white", "black"):
+            values = [node["accuracy"] for node in sess.timeline if node.get("phase") == phase
+                      and node.get("color") == color and node.get("accuracy") is not None]
+            if values:
+                scores[color] = round(aggregate_accuracy(values), 1)
+        if scores:
+            phases[phase] = scores
     mistakes = [
         {
             "index": i,
@@ -130,6 +158,7 @@ def summarize_session(sess: ReviewSession) -> dict:
             "fen_before": m.fen_before,
             "move_uci": m.move_uci,
             "comment": m.comment,
+            "explanation": m.explanation,
             "node_index": m.ply - 1,  # the timeline node whose outgoing move is this mistake
         }
         for i, m in enumerate(sess.mistakes)
@@ -146,13 +175,19 @@ def summarize_session(sess: ReviewSession) -> dict:
     return {
         "result": sess.result,
         "player": sess.player,
+        "user_side": user_side(sess),
         "white": sess.headers.get("White", "?"),
         "black": sess.headers.get("Black", "?"),
+        "player_ratings": {"white": sess.headers.get("WhiteElo"), "black": sess.headers.get("BlackElo")},
         "opening": resolve_opening(sess),
         "speed": sess.speed,
         "time_control": sess.headers.get("TimeControl") or None,
         "accuracy_white": sess.accuracy_white,
         "accuracy_black": sess.accuracy_black,
+        "performance": sess.performance if config.SHOW_GAME_RATING else {},
+        "phase_accuracy": phases,
+        "decisions": sess.decisions,
+        "engine_name": sess.engine_name,
         "num_my_moves": len(sess.all_moves),
         "num_mistakes": len(sess.mistakes),
         "mistakes": mistakes,

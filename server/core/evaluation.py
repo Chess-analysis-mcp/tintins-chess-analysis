@@ -8,7 +8,9 @@ from __future__ import annotations
 import math
 from typing import Literal
 
-Classification = Literal["best", "good", "inaccuracy", "mistake", "blunder"]
+from server import config
+
+Classification = Literal["brilliant", "best", "good", "inaccuracy", "mistake", "blunder"]
 
 # Lichess sigmoid constant for cp -> win%.
 _WIN_K = 0.00368208
@@ -35,6 +37,14 @@ def win_percent(cp: int | float) -> float:
     in as large +/- centipawn values (see win_percent_from_score)."""
     c = max(-_CP_CLAMP, min(_CP_CLAMP, cp))
     return 50.0 + 50.0 * (2.0 / (1.0 + math.exp(-_WIN_K * c)) - 1.0)
+
+
+def cp_from_win_percent(win: float) -> float:
+    """Roughly undo `win_percent`, for reviews that saved only the win chance."""
+    if win <= 0 or win >= 100:
+        return float(config.MATE_SCORE_CP if win >= 100 else -config.MATE_SCORE_CP)
+    w = max(2.5, min(97.5, win))  # beyond this the curve is clamped anyway
+    return round(math.log(w / (100.0 - w)) / _WIN_K, 1)
 
 
 def win_percent_from_score(cp: int | None, mate: int | None) -> float:
@@ -67,6 +77,8 @@ def classify(
     Set is_best=True when the move played equals the engine's top choice.
     `thresholds` = (inaccuracy, mistake, blunder) win%-drop cutoffs; defaults to 5/10/15.
     """
+    if is_best:
+        return "best"
     inacc, mist, blund = thresholds or DEFAULT_THRESHOLDS
     drop = win_before - win_after
     if drop >= blund:
@@ -75,7 +87,7 @@ def classify(
         return "mistake"
     if drop >= inacc:
         return "inaccuracy"
-    if is_best or drop <= BEST_EPS:
+    if drop <= BEST_EPS:
         return "best"
     return "good"
 
@@ -129,15 +141,36 @@ def move_accuracy(win_before: float, win_after: float) -> float:
     return max(0.0, min(100.0, acc))
 
 
-def aggregate_accuracy(accuracies: list[float]) -> float:
-    """Aggregate per-move accuracies into a single per-side accuracy%.
+# Bump when accuracy is calculated differently, so old and new scores are never compared.
+SCORING_VERSION = 2
 
-    Simple arithmetic mean to start (the plan notes this can be upgraded to
-    Lichess's volatility-weighted mean later). Empty -> 100 (no moves to fault).
+
+def aggregate_accuracy(accuracies: list[float]) -> float:
+    """Blend the ordinary and shifted harmonic means of move accuracy.
+
+    The 10-point offset keeps a zero from annihilating the entire harmonic
+    component. Subtracting it back preserves the score of any constant list.
     """
     if not accuracies:
         return 100.0
-    return sum(accuracies) / len(accuracies)
+    n = len(accuracies)
+    ordinary = math.fsum(accuracies) / n
+    harmonic = n / math.fsum(1 / (a + 10) for a in accuracies) - 10
+    return max(0.0, min(100.0, (ordinary + harmonic) / 2))
+
+
+def performance_rating(decisions: list[float]) -> int | None:
+    """A rough single-game estimate. Never receives player ratings or move labels.
+
+    Kaufman's 10+0 population rule of thumb is 100 * (accuracy - 64).
+    Regularise small samples with ten reference decisions at 76% (1200).
+    This is a scale analogy, not a CAPS2 or Elo calculation.
+    """
+    count = len(decisions)
+    if not count:
+        return None
+    accuracy = (count * aggregate_accuracy(decisions) + 10 * 76) / (count + 10)
+    return max(100, min(3000, round((accuracy - 64) * 2) * 50))
 
 
 # --------------------------------------------------------------------------------------

@@ -499,13 +499,15 @@ def _decoded_board_block(fen: str | None) -> str | None:
 # rides along on app-flavoured questions — see `_looks_like_app_question`). Update it when features
 # change.
 _APP_HELP = (
-    "- Board: oriented to the reviewed player, with an eval bar (left) and a Lichess-style win "
-    "graph below. Step through the game with the ← / → arrow keys or the Back/Forward buttons; "
+    "- Board: oriented to the reviewed player, with an eval bar (left) and a win graph. "
+    "Step through the game with the ← / → arrow keys or the Back/Forward buttons; "
     "click a point on the win graph to jump there, or a flagged mistake dot to open that mistake.\n"
     "- Move arrows: grey = the move actually played, green = the engine's best move(s) (toggle "
-    "\"Show best move\"), red = the refutation of a move you try on the board.\n"
-    "- Mistakes list + per-move comments explain each flagged move; the ✨ \"Generate AI coach "
-    "(Snowie) summary\" button writes an end-of-game summary.\n"
+    "\"Best lines\"), red = the refutation of a move you try on the board.\n"
+    "- Report compares both players' accuracy (a rough estimated game rating can be turned on in "
+    "Settings → Coaching). Moves lists "
+    "both players' moves. AI coach offers chat and Generate game summary. Set the coach provider "
+    "(including Codex with ChatGPT) and full game depth in Settings → Engine & AI.\n"
     "- \"Review other side\" re-analyses the same game from the opponent's perspective.\n"
     "- Games panel (☰ Games, the right column): tabs for \"My games\" (past analyses), \"Lichess\" "
     "and \"Chess.com\" (fetch recent games by username), and \"Paste PGN\" (paste text or Upload a "
@@ -822,7 +824,7 @@ def _time_note(m, avg_spent: float | None) -> str:
 
 
 # A move the player got "right enough" not to lose ground.
-_GOOD_CLASS = {"best", "good"}
+_GOOD_CLASS = {"best", "good", "brilliant"}
 # The errors that actually cost games (inaccuracies are tolerated by the "clean" detectors below).
 _SERIOUS_CLASS = {"mistake", "blunder"}
 
@@ -1079,7 +1081,7 @@ def _move_verdict(fen_before: str, uci: str, correct: bool) -> str:
             ref = mv.get("refutation_line_san") or []
             base = f"{san} (you played this): WRONG, win% {wb} -> {wa}"
             cls = mv.get("classification")
-            if cls and cls not in ("best", "good"):
+            if cls and cls not in ("best", "good", "brilliant"):
                 base += f" ({cls})"
             if ref:
                 base += f"; refuted by {' '.join(ref[:4])}"
@@ -1398,7 +1400,7 @@ def coach_summary_ai(sess, *, timeout: int = 120) -> str:
     tools / engine calls — the prompt already carries every fact needed, so the model only has to
     phrase the coaching well. Raises ChatError.
     """
-    profile_facts = _profile_facts()
+    profile_facts = _profile_facts() if config.PERSONALIZE_HISTORY else None
     prompt_parts = [
         "You are an honest, encouraging chess coach writing a short end-of-game summary for the "
         "player whose moves are reviewed below. The Stockfish facts are authoritative — TRUST them, "
@@ -1480,6 +1482,29 @@ def coach_summary_ai(sess, *, timeout: int = 120) -> str:
     return answer
 
 
+def _review_context(sess, fen: str | None) -> str:
+    """Only derived chess facts. No PGN comments, usernames, URLs or raw headers."""
+    moves, errors = [], []
+    current = "Explored variation outside the played line"
+    for node in sess.timeline:
+        if node.get("fen") == fen:
+            current = f"Position after {node['node']} plies"
+        if not node.get("move_san"):
+            continue
+        prefix = str(node["move_number"]) + ("." if node["color"] == "white" else "...")
+        move = prefix + node["move_san"]
+        moves.append(move)
+        if node.get("classification") in ("blunder", "mistake", "inaccuracy"):
+            errors.append(f"{move} {node['classification']} (-{node.get('win_loss')} pp), "
+                          f"better {node.get('best_san')}")
+    return _untrusted_block("completed game", (
+        f"Reviewed side {sess.player}. {current}. Result {sess.result}. "
+        f"{sess.engine_name}, depth {sess.sweep_depth}. Accuracy White {sess.accuracy_white}%, "
+        f"Black {sess.accuracy_black}%.\nMoves: " + " ".join(moves)[:7500]
+        + "\nErrors from both sides in win percentage points: " + "; ".join(errors)[:4000]
+    ))
+
+
 def ask(
     question: str,
     *,
@@ -1488,6 +1513,7 @@ def ask(
     move_fen: str | None = None,
     session_id: str | None = None,
     use_profile: bool = False,
+    review: session_mod.ReviewSession | None = None,
     timeout: int = 120,
 ) -> dict:
     """Ask headless Claude a question about a position. Returns {answer, session_id}.
@@ -1520,6 +1546,8 @@ def ask(
     # prompt already embeds every engine fact, so no tools are needed (and local models are
     # unreliable at tool-calling).
     backend = _byo_backend()
+    if backend is codex_cli and review is not None:
+        prompt += "\n" + _review_context(review, fen)
     owner = backend.__name__ if backend is not None else _CLAUDE_OWNER
     session_id = _session_for(owner, session_id)
     if backend is not None:

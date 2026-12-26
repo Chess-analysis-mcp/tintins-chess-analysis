@@ -8,6 +8,9 @@ spawns a thread).
 """
 from __future__ import annotations
 
+import sqlite3
+from typing import Literal
+
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
@@ -15,7 +18,7 @@ from pydantic import BaseModel
 from server import config
 from server.core import chesscom
 from server.core import game_analysis
-from server.core import history
+from server.core import history, library
 from server.core import lichess
 from server.core import multipgn
 from server.web import jobs
@@ -24,13 +27,15 @@ router = APIRouter()
 
 
 class AnalyzeBody(BaseModel):
+    source: Literal["chesscom", "lichess", "pgn"] = "pgn"
+    saved: bool = False
     pgn: str
     player: str = "auto"
 
 
 class SyncBody(BaseModel):
     username: str = ""  # blank -> the configured chess.com handle
-    max: int = 0  # how many recent games to check; 0 -> config.CHESSCOM_SYNC_MAX
+    max: int = 0  # how many recent games to check; 0 -> config.CHESSCOM_SYNC_MAX (both sites)
 
 
 class AnalyzeBatchBody(BaseModel):
@@ -55,17 +60,13 @@ def _side_for(headers: dict, self_handle: str | None, player: str) -> str:
 
 @router.get("/history")
 def get_history() -> dict:
-    """Newest-first list of EVERY previously-analysed game (for the "My games" panel).
-
-    Intentionally unfiltered: we show all analysed games regardless of which account they were
-    recorded under, so games analysed for a handle that isn't the configured user (e.g. a pasted
-    Chess.com game, or a game reviewed from the opponent's side) are still reachable here.
-    """
-    try:
-        rows = history.history_rows()
-    except Exception as exc:  # pragma: no cover - history must never break the board
-        return {"games": [], "error": str(exc)}
-    return {"player_id": history.my_player_id(), "games": rows}
+    """Completed reviews plus saved games waiting for the engine."""
+    active = jobs.scheduled()
+    rows = library.rows()
+    for row in rows:
+        if row["state"] != "reviewed" and row["library_id"] in active:
+            row["state"] = "queued"
+    return {"player_id": history.my_player_id(), "games": rows, "pending": len(active)}
 
 
 @router.get("/insights")
@@ -97,51 +98,50 @@ def get_chesscom_games(username: str = "", max: int = config.LICHESS_DEFAULT_MAX
     return JSONResponse({"count": len(games), "games": [g.to_dict() for g in games]})
 
 
-def _known_game_urls() -> set[str]:
-    """Normalised URLs of every game already in history, for sync dedup."""
-    urls = set()
-    for r in history.load_records():
-        url = (r.get("game_url") or "").strip().rstrip("/")
-        if url:
-            urls.add(url)
-    return urls
+def _sync(source: str, body: SyncBody | None) -> JSONResponse:
+    """Import the linked account only. Arbitrary username searches are read-only."""
+    linked = config.CHESSCOM_USERNAME if source == "chesscom" else config.LICHESS_USERNAME
+    username = (linked or "").strip()
+    if not username or (body and body.username and body.username.strip().casefold() != username.casefold()):
+        return JSONResponse({"error": "Choose your own account in Settings before syncing."}, status_code=400)
+    if not config.HISTORY_ENABLED:
+        return JSONResponse({"error": "Game history is disabled."}, status_code=409)
+    amount = body.max if body and body.max > 0 else config.CHESSCOM_SYNC_MAX
+    remote = chesscom if source == "chesscom" else lichess
+    try:
+        games = remote.fetch_user_games(username, max=amount)
+    except (chesscom.ChesscomError, lichess.LichessError) as exc:
+        return JSONResponse({"error": str(exc)}, status_code=502)
+
+    games = [g for g in games if library.is_standard(g.pgn)]
+    try:
+        new = library.ingest([(g.pgn, g.url, "auto") for g in games], source, username)
+    except (sqlite3.Error, OSError):
+        return JSONResponse({"error": "New games can't be saved: the library file is damaged or in use "
+                                      f"({library.path()})."}, status_code=503)
+    rows = library.rows()
+    # Resume unfinished work on a later sync, including after closing the app mid-batch.
+    remaining = jobs.queue_reviews([r for r in rows if r["source"] == source])
+    indexed = {r["library_id"]: r for r in rows}
+    response = []
+    for g in games:
+        local = indexed.get(library.key(g.pgn)) or indexed.get(library.link_key(g.url))
+        game = g.to_dict()
+        if local:
+            game.update(state=local["state"], accuracy=local["accuracy"], pgn=local["pgn"])
+        response.append(game)
+    return JSONResponse({"new_games": len(new), "total_checked": len(games),
+                         "pending": remaining, "games": response})
 
 
 @router.post("/sync/chesscom")
 def post_sync_chesscom(body: SyncBody | None = None) -> JSONResponse:
-    """Auto-sync: fetch the configured user's recent Chess.com games and analyse the new ones.
+    return _sync("chesscom", body)
 
-    Checks the newest `max` games against history (by game URL) and kicks off a background batch
-    analysis of any not seen before — so they land in "My games" with no paste/upload. Returns the
-    batch bootstrap (first game's PGN + side) when something new was found, else {"new_games": 0}.
-    """
-    username = ((body.username if body else "") or config.CHESSCOM_USERNAME or "").strip()
-    if not username:
-        return JSONResponse({"error": "No chess.com username configured."}, status_code=400)
-    n = (body.max if body and body.max > 0 else 0) or config.CHESSCOM_SYNC_MAX
-    try:
-        games = chesscom.fetch_user_games(username, max=n)
-    except chesscom.ChesscomError as exc:
-        return JSONResponse({"error": str(exc)}, status_code=502)
 
-    known = _known_game_urls()
-    new = [g for g in games if g.pgn and (g.url or "").strip().rstrip("/") not in known]
-    if not new:
-        return JSONResponse({"new_games": 0, "total_checked": len(games)})
-
-    pgns = [g.pgn for g in new]
-    sides = [_side_for(multipgn.headers_of(p), username, "auto") for p in pgns]
-    jobs.start_batch(pgns, sides, self_handle=username, platform="chesscom")
-    return JSONResponse(
-        {
-            "status": "pending",
-            "new_games": len(new),
-            "total_checked": len(games),
-            "first_pgn": pgns[0],
-            "first_side": sides[0],
-            "self_handle": username,
-        }
-    )
+@router.post("/sync/lichess")
+def post_sync_lichess(body: SyncBody | None = None) -> JSONResponse:
+    return _sync("lichess", body)
 
 
 @router.post("/analyze")
@@ -149,7 +149,8 @@ def post_analyze(body: AnalyzeBody) -> JSONResponse:
     """Start a background analysis of `pgn` (reviewing `player`); returns immediately as pending."""
     if not (body.pgn or "").strip():
         return JSONResponse({"error": "No PGN provided."}, status_code=400)
-    return JSONResponse(jobs.start(body.pgn, player=body.player or "auto"))
+    library.save([(body.pgn, "", body.player or "auto")], body.source)
+    return JSONResponse(jobs.start(body.pgn, player=body.player or "auto", saved=body.saved))
 
 
 @router.post("/analyze-batch")
@@ -167,6 +168,7 @@ def post_analyze_batch(body: AnalyzeBatchBody) -> JSONResponse:
     platform = history._platform_from_headers(first_headers)
     sides = [_side_for(multipgn.headers_of(g), self_handle, body.player) for g in games]
 
+    library.save([(pgn, "", side) for pgn, side in zip(games, sides)], "pgn")
     jobs.start_batch(games, sides, self_handle=self_handle, platform=platform)
     return JSONResponse(
         {

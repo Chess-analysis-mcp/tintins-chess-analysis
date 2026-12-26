@@ -25,6 +25,7 @@ fact into the prompt text.
 """
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -95,13 +96,34 @@ def is_enabled() -> bool:
     return bool(config.CODEX_ENABLED)
 
 
+@functools.lru_cache(maxsize=1)
+def _desktop_binary() -> str | None:
+    """Explorer may lack the desktop app's private PATH entry on Windows."""
+    if os.name != "nt" or not os.environ.get("SystemRoot"):
+        return None
+    ps = os.path.join(os.environ.get("SystemRoot", ""), "System32",
+                      "WindowsPowerShell", "v1.0", "powershell.exe")
+    try:
+        result = subprocess.run(
+            [ps, "-NoProfile", "-NonInteractive", "-Command",
+             "(Get-AppxPackage -Name OpenAI.Codex).InstallLocation"],
+            capture_output=True, text=True, timeout=6, creationflags=_NO_WINDOW,
+        )
+    except (OSError, UnicodeError, subprocess.TimeoutExpired):
+        return None
+    package = result.stdout.strip()
+    path = os.path.join(package, "app", "resources", "codex.exe")
+    return path if os.path.isabs(package) and os.path.isfile(path) else None
+
+
 def _common_locations() -> list[str]:
     """Where Codex usually lands when it isn't on PATH (an app opened from the Dock, Finder or a
     desktop launcher gets a much shorter PATH than a terminal)."""
     home = os.path.expanduser("~")
     if sys.platform == "win32":
         appdata = os.environ.get("APPDATA") or os.path.join(home, "AppData", "Roaming")
-        return [
+        desktop = _desktop_binary()
+        return ([desktop] if desktop else []) + [
             os.path.join(appdata, "npm", "codex.cmd"),
             os.path.join(home, ".codex", "packages", "standalone", "current", "bin", "codex.exe"),
         ]
@@ -115,8 +137,18 @@ def _common_locations() -> list[str]:
 
 
 def find_binary() -> str | None:
-    """The Codex CLI to run: on PATH, else a common install location, else None."""
+    """Prefer a configured CLI and native Windows builds, then the platform defaults."""
+    custom = os.getenv("CHESS_CODEX_PATH")
+    if custom and os.path.isabs(custom) and os.path.isfile(custom):
+        return custom
+    # Prefer the native CLI over an outdated npm .cmd shim on Windows.
+    if sys.platform == "win32":
+        native = shutil.which("codex.exe")
+        if native:
+            return native
     found = shutil.which("codex")
+    if found and sys.platform == "win32" and found.lower().endswith(".cmd"):
+        return _desktop_binary() or found
     if found:
         return found
     return next((p for p in _common_locations() if os.path.isfile(p)), None)

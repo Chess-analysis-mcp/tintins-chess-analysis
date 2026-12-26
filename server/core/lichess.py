@@ -132,7 +132,9 @@ def _resolve_username(username: str | None) -> str:
     """Empty or "me" resolves to the configured CHESS_USERNAME, so "analyze my recent games" works."""
     name = (username or "").strip()
     if not name or name.lower() == "me":
-        name = (config.USERNAME or "").strip()
+        # A Chess.com-only player may have a canonical USERNAME but no Lichess account.
+        fallback = config.USERNAME if not config.CHESSCOM_USERNAME else ""
+        name = (config.LICHESS_USERNAME or fallback or "").strip()
     if not name:
         raise LichessError("A Lichess username is required (or set CHESS_USERNAME).")
     return name

@@ -52,6 +52,10 @@ def _book() -> dict[str, tuple[str, str]]:
     return book
 
 
+def is_named_position(board: chess.Board) -> bool:
+    return board.epd() in _book()
+
+
 def classify_from_fens(fens: list[str]) -> tuple[Optional[str], Optional[str]]:
     """Deepest (eco, name) match across a game's positions, or (None, None).
 

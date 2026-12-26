@@ -21,6 +21,7 @@ import io
 import json
 import os
 import re
+import uuid
 from typing import Optional
 
 import chess.pgn
@@ -31,7 +32,18 @@ from server.core.session import ReviewSession
 
 # Bump when the on-disk payload shape (or ReviewSession schema) changes incompatibly, so stale
 # files are ignored rather than mis-parsed.
-CACHE_VERSION = 1
+CACHE_VERSION = 2
+_RESCORABLE = 1  # reviews saved before the scoring change; upgraded on open, without the engine
+
+
+def _signature() -> list:
+    """Keep engine, skill and resource changes from silently reusing stale scores."""
+    path = config.STOCKFISH_PATH
+    try:
+        stamp = os.stat(path).st_mtime_ns
+    except OSError:
+        stamp = None
+    return [os.path.normcase(path), stamp, config.ENGINE_THREADS, config.ENGINE_HASH_MB, config.PLAYER_ELO]
 
 
 # --------------------------------------------------------------------------------------
@@ -64,6 +76,24 @@ def _sess_ucis(sess: ReviewSession) -> list[str]:
 # --------------------------------------------------------------------------------------
 # Public API
 # --------------------------------------------------------------------------------------
+def _session_path(ucis, side, pgn):
+    """Keep old move-only paths readable without overwriting a different game."""
+    move_id = _game_id(ucis)
+    legacy = _path(move_id, side)
+    variant = _path(move_id + "_" + hashlib.sha256(pgn.strip().encode()).hexdigest()[:20], side)
+    if os.path.exists(variant):
+        return variant
+    if os.path.exists(legacy):
+        try:
+            with open(legacy, encoding="utf-8") as fh:
+                previous = json.load(fh)["session"]["pgn"]
+            if previous.strip() != pgn.strip():
+                return variant
+        except (OSError, ValueError, TypeError, KeyError):
+            pass
+    return legacy
+
+
 def store(sess: ReviewSession) -> None:
     """Persist a fully-analysed session to disk. Best-effort: never raises."""
     if not config.ANALYSIS_CACHE_ENABLED:
@@ -72,15 +102,18 @@ def store(sess: ReviewSession) -> None:
         ucis = _sess_ucis(sess)
         if not ucis:  # nothing to key on (empty/illegal game)
             return
-        path = _path(_game_id(ucis), sess.player)
+        path = _session_path(ucis, sess.player, sess.pgn)
         os.makedirs(_cache_dir(), exist_ok=True)
+        if not sess.coach_ai_text:
+            sess.coach_ai_text = _saved_summary(path, sess.pgn)
         payload = {
             "version": CACHE_VERSION,
+            "signature": _signature(),
             "side": sess.player,
             "sweep_depth": sess.sweep_depth,
             "session": json.loads(sess.model_dump_json()),
         }
-        tmp = f"{path}.tmp"
+        tmp = f"{path}.{uuid.uuid4().hex}.tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(payload, fh)
         os.replace(tmp, path)  # atomic
@@ -89,7 +122,19 @@ def store(sess: ReviewSession) -> None:
         pass
 
 
-def load(pgn: str, player: str = "auto") -> Optional[ReviewSession]:
+def _saved_summary(path: str, pgn: str) -> Optional[str]:
+    """The AI summary already saved for this game, so analysing it again doesn't lose it."""
+    if not config.COACH_AI_PERSIST:
+        return None
+    try:
+        with open(path, encoding="utf-8") as fh:
+            previous = json.load(fh)["session"]
+        return previous.get("coach_ai_text") if previous["pgn"].strip() == pgn.strip() else None
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return None
+
+
+def load(pgn: str, player: str = "auto", *, saved: bool = False) -> Optional[ReviewSession]:
     """Return a cached session for this PGN+side, or None if not cached / unreadable.
 
     The reviewed side is resolved the same way the analysis path resolves it (``resolve_player``),
@@ -105,14 +150,31 @@ def load(pgn: str, player: str = "auto") -> Optional[ReviewSession]:
         ucis = [m.uci() for m in game.mainline_moves()]
         if not ucis:
             return None
-        path = _path(_game_id(ucis), side)
+        path = _session_path(ucis, side, pgn)
         if not os.path.exists(path):
             return None
         with open(path, "r", encoding="utf-8") as fh:
             payload = json.load(fh)
-        if payload.get("version") != CACHE_VERSION:
+        old = payload.get("version") == _RESCORABLE
+        if not old and payload.get("version") != CACHE_VERSION:
+            return None
+        # Old reviews carry no signature; their depth still has to match.
+        if not saved and (payload.get("sweep_depth") != config.SWEEP_DEPTH
+                          or (not old and payload.get("signature") != _signature())):
             return None
         sess = ReviewSession.model_validate(payload["session"])
+        # Identical move lists can be played from different starting positions,
+        # by different people or with different clocks. Never serve a different game.
+        if sess.pgn.strip() != pgn.strip():
+            return None
+        from .move_coach import annotate
+        if old:
+            from .game_analysis import rescore
+            rescore(sess)
+            annotate(sess, verify=False)
+            store(sess)
+        else:
+            annotate(sess)
         # Fresh open: drop any saved navigation state.
         sess.current_index = 0
         sess.explore_fen = None

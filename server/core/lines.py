@@ -238,7 +238,7 @@ def engine_line(
             "classification": classify(win_before, win_after, is_best=bool(is_best)),
             "win_before": round(win_before, 1),
             "win_after": round(win_after, 1),
-            "win_swing": round(win_before - win_after, 1),
+            "win_swing": 0.0 if is_best else round(win_before - win_after, 1),
             "eval_after_cp": after_eval_cp,
             "eval_after": eval_str_from_signed_cp(after_eval_cp),
             "is_engine_best": bool(is_best),
