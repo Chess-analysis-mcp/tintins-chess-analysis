@@ -67,3 +67,11 @@ export function renderMarkdown(text) {
   if (inList) html += "</ul>";
   return html || "<p></p>";
 }
+
+// What the page remembers in this browser, also after the app was closed.
+export function recall(key) {
+  try { return localStorage.getItem(key); } catch (_) { return null; }
+}
+export function remember(key, value) {
+  try { localStorage.setItem(key, value); } catch (_) {}
+}
