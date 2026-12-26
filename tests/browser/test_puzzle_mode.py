@@ -269,6 +269,17 @@ def test_practising_my_own_mistakes(board):
     board.puzzle()
 
 
+def test_replaying_a_mistake_in_its_game(board):
+    board.puzzle_mode()
+    board.page.get_by_role("tab", name="From your games").click()
+    position = own_puzzle(board)
+    board.play(OWN_MISTAKES[position][1])
+    expect(verdict(board)).to_contain_text("Better than your game move")
+    board.page.get_by_text("replay in full game").click()
+    board.review_ready()
+    board.shows(position)
+
+
 def test_no_own_mistakes_yet(trainer):
     trainer.expect_error("/api/puzzle/next")
     trainer.puzzle_mode()

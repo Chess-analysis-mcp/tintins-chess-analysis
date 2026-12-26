@@ -71,7 +71,6 @@ let lichessCount = 5; // how many recent lichess games to show ("Load more" grow
 let lichessUser = ""; // the handle currently shown in lichess mode (for "Load more")
 const LICHESS_PAGE = 5; // initial count + how many more each "Load more"
 let chesscomCount = 5; // paging for the Chess.com tab, same scheme as lichess
-let chesscomUser = "";
 // "My games": /api/history returns every analysed game; we render them in pages (inside the
 // fixed-height scroll box) so the list starts short and grows on "Show more", not the page.
 let historyGames = []; // all rows from the last /api/history fetch
@@ -175,7 +174,6 @@ let pendingGotoPly = null;
 // trainer); `stormRunning` = a run is live (routes board moves to onStormMove + ticks the clock).
 let stormShown = false;
 let stormRunning = false;
-let stormPuzzle = null; // {id, fen, side_to_move, themes}
 let stormBusy = false; // true while validating a move / animating a reply
 let stormGen = 0; // bumped per storm puzzle, so a stale async handler bails
 let stormTimerId = null;
@@ -2176,8 +2174,7 @@ async function loadSource(source, username, force = false) {
   const linked = isChess ? chesscomUsername : appUsername;
   const who = (username || linked || "").trim();
   const count = isChess ? chesscomCount : lichessCount;
-  if (isChess) chesscomUser = username;
-  else lichessUser = username;
+  if (!isChess) lichessUser = username;
   const mine = linked && who.toLowerCase() === linked.toLowerCase();
   const ownSync = historyEnabled && mine && force; // browsing only lists games
   const name = sourceNames[source];
@@ -2289,7 +2286,8 @@ function renderHistory(games, mode, who) {
           li.click();
         }
       });
-      li.addEventListener("click", () => {
+      li.addEventListener("click", (event) => {
+        if (event.detail) li.blur(); // a real click, not the keyboard: Space now means next move
         openGame(g.pgn, side, mode === "normal" ? g.source : mode, true);
       });
     }
@@ -3998,7 +3996,6 @@ function applyStormState(view) {
 // animation), so we just render it and hand the move to the solver.
 function applyStormPuzzle(pz) {
   const myGen = ++stormGen;
-  stormPuzzle = pz;
   stormBusy = false;
   puzzleShapes = [];
   puzzleLastMove = null;
@@ -4415,7 +4412,6 @@ function endStormRun({ abandon } = {}) {
   }
   stormRunning = false;
   stormBusy = false;
-  stormPuzzle = null;
 }
 
 // The amber "From your game" badge for a mistake puzzle (null hides it for curated tactics).
@@ -4439,15 +4435,15 @@ function renderPuzzleBadge(p) {
 async function replayMistake(p) {
   let row = null;
   try {
-    const rows = await fetch("/api/history").then((r) => r.json());
-    row = (rows || []).find(
+    const { games } = await fetch("/api/history").then((r) => r.json());
+    row = games.find(
       (r) => r.game_id === p.game_id && r.reviewed_side === p.reviewed_side && r.has_pgn && r.pgn
     );
   } catch (_) {}
   if (row) {
     pendingGotoPly = p.ply != null ? p.ply - 1 : null; // land on the position BEFORE the played move
     await setPuzzleMode(false);
-    openGame(row.pgn, row.reviewed_side);
+    openGame(row.pgn, row.reviewed_side, row.source);
   } else if (p.game_url) {
     window.open(p.game_url, "_blank", "noopener");
   }
@@ -5086,7 +5082,7 @@ function init() {
   });
   $("graph").addEventListener("click", onGraphClick);
   $("movelist-expand").addEventListener("click", toggleMoveList);
-  $("coach-ai-btn").addEventListener("click", fetchCoachAI);
+  $("coach-ai-btn").addEventListener("click", () => fetchCoachAI());
   $("coach-toggle").addEventListener("click", () => {
     quickSummaryUserExpanded = !quickSummaryUserExpanded;
     syncQuickSummary();

@@ -106,6 +106,18 @@ def test_game_summary(board, outside):
     assert len(outside.ai_prompts) == count
 
 
+def test_the_button_uses_a_summary_written_meanwhile(board, outside):
+    board.open_saved("Rival", mistakes=2)
+    board.panel("AI coach")
+    outside.ai_reply = "Written in another window."
+    board.app.post("/api/coach", {})
+    count = len(outside.ai_prompts)
+    outside.ai_reply = "Written twice."
+    board.button("Generate game summary").click()
+    expect(board.page.locator("#coach-ai")).to_contain_text("Written in another window.")
+    assert len(outside.ai_prompts) == count
+
+
 def test_a_failed_summary_can_be_tried_again(board, outside):
     board.expect_error("/api/coach")
     board.open_saved("Rival", mistakes=2)

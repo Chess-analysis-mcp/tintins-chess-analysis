@@ -39,6 +39,20 @@ def test_my_games_and_search(board):
     board.review_ready(mistakes=1)
 
 
+def test_space_after_opening_a_game(board):
+    """Next move after a click. A row reached with the keyboard is still a button."""
+    board.open_saved("Rival", mistakes=2)
+    board.page.keyboard.press("Space")
+    board.shows(after(["e4"]))
+    board.games("My games")
+    row = board.rows().filter(has_text="Mater")
+    row.focus()
+    board.page.keyboard.press("Space")
+    board.review_ready(mistakes=1)
+    if not board.phone:  # opening a game puts the drawer away on a phone
+        expect(row).to_be_focused()
+
+
 def test_hiding_and_showing_the_panel(board):
     panel = board.page.locator("#history-col")
     board.games()

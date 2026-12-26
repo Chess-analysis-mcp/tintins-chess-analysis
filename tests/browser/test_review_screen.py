@@ -29,7 +29,6 @@ def test_a_pasted_game_is_reviewed(open_board):
 
 def test_stepping_with_the_keyboard(opened):
     keys = opened.page.keyboard
-    opened.page.locator("#status").click()  # leave the list of games, where Space opens a game
     for key, count in [("ArrowRight", 1), ("ArrowRight", 2), ("Space", 3), ("ArrowLeft", 2),
                        ("ArrowDown", len(GAME_MOVES)), ("ArrowLeft", len(GAME_MOVES) - 1), ("ArrowUp", 0)]:
         keys.press(key)
