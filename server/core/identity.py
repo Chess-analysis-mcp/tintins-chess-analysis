@@ -23,7 +23,8 @@ def _norm_platform(raw: str) -> str:
         return "lichess"
     if "chess.com" in s or "chesscom" in s:
         return "chesscom"
-    return s.strip() or "unknown"
+    # python-chess fills in "?" for a missing Site or Event; the raw headers just don't have them.
+    return " ".join(word for word in s.split(" ") if word != "?").strip() or "unknown"
 
 
 def platform_of(headers: dict) -> str:

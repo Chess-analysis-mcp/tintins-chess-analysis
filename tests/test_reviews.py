@@ -344,6 +344,22 @@ def test_the_uploader_is_me_in_every_game_of_the_upload(board, tmp_path, named):
     assert [r["player_id"] for r in records[1:]] == ["tester"] * 3
 
 
+@pytest.mark.parametrize("tags", ["", '[Event "Casual game"]\n', '[Site "?"]\n[Event "?"]\n'])
+def test_an_upload_that_names_no_site_is_still_mine(board, tmp_path, tags):
+    games = [f'{tags}[White "Me2"]\n[Black "{other}"]\n[Date "2025.10.13"]\n\n1. e4 e5 *' for other in ("X", "Y")]
+    upload(board, *games, player="auto")
+    all_done(board)
+    assert [g["is_me"] for g in board.get("/api/history").json()["games"]] == [True, True]
+    assert on_screen(board)["user_side"] == "white"
+    records = tmp_path / "history" / "games.jsonl"
+    saved = [json.loads(line) for line in records.read_text().splitlines()]
+    assert [r["player_id"] for r in saved] == ["tester"] * 2
+    # Older versions saved such games under the raw handle, with python-chess's "?" for a missing tag.
+    records.write_text("".join(json.dumps({**r, "player_id": "me2", "platform": "?  " + (
+        "casual game" if "Casual" in tags else "?")}) + "\n" for r in saved))
+    assert [g["is_me"] for g in board.get("/api/history").json()["games"]] == [True, True]
+
+
 def test_an_upload_is_reviewed_with_history_off(board, stockfish, monkeypatch):
     monkeypatch.setattr(config, "HISTORY_ENABLED", False)
     upload(board, A, B)
