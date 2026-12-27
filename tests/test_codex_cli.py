@@ -481,11 +481,23 @@ def _client(monkeypatch, tmp_path, *, local: bool) -> TestClient:
 def test_get_settings_reports_codex_status(monkeypatch, tmp_path):
     from server.web import routes_settings
 
+    monkeypatch.setattr(config, "CODEX_ENABLED", True, raising=False)
     monkeypatch.setattr(routes_settings.codex_cli, "login_status",
                         lambda: {"installed": True, "logged_in": False})
     data = _client(monkeypatch, tmp_path, local=True).get("/api/settings").json()
     assert data["codex"] == {"installed": True, "logged_in": False}
     assert "codex_enabled" in data["settings"] and "codex_model" in data["settings"]
+
+
+def test_settings_do_not_run_codex_until_it_is_turned_on(monkeypatch, tmp_path):
+    """macOS shows a malware alert when it blocks an outdated Codex, so don't run one nobody asked for."""
+    monkeypatch.setattr(config, "CODEX_ENABLED", False, raising=False)
+    monkeypatch.setattr(codex_cli, "find_binary", lambda: "/somewhere/codex")
+    ran = []
+    monkeypatch.setattr(codex_cli.subprocess, "run", lambda cmd, **_: ran.append(cmd))
+    data = _client(monkeypatch, tmp_path, local=True).get("/api/settings").json()
+    assert data["codex"] == {"installed": True, "logged_in": None}  # not known
+    assert not ran
 
 
 def test_remote_client_cannot_turn_codex_on(monkeypatch, tmp_path):

@@ -59,8 +59,10 @@ def get_settings(request: Request) -> dict:
         "secrets_hidden": hidden,  # which credential fields were withheld from this client
         # The same as one flag per credential: {"lichess_token_hidden": true, ...}
         **{f"{key}_hidden": key in hidden for key in settings_mod.SECRET_KEYS},
-        # {installed, logged_in} for the ChatGPT (Codex CLI) field's status line.
-        "codex": codex_cli.login_status(),
+        # {installed, logged_in} for the ChatGPT (Codex CLI) field's status line. Codex only runs once
+        # the user has turned it on (macOS may show a malware alert for an old one); None = not checked.
+        "codex": codex_cli.login_status() if config.CODEX_ENABLED
+                 else {"installed": bool(codex_cli.find_binary()), "logged_in": None},
         "ai_options": ai.options(),  # in order of precedence, for the "Now using" line
     }
 

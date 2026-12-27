@@ -125,13 +125,15 @@ function updateCodexStatus() {
     el.textContent = "";
   } else if (!s.installed) {
     el.textContent = "Codex CLI not found on this computer. Install it first: npm install -g @openai/codex";
+  } else if (s.logged_in === null) {
+    el.textContent = "Codex CLI found. Turn this on and save, then reopen Settings to check that it is signed in.";
   } else if (!s.logged_in) {
     el.textContent = "Codex CLI found but not signed in with ChatGPT. Run `codex login` in a terminal, then reopen Settings.";
   } else {
     el.textContent = "Codex CLI found and signed in with ChatGPT.";
   }
   // Only flag a missing step as a problem once the user actually wants to use it.
-  el.classList.toggle("set-warn", !!s && $("set-codex-enabled").checked && !(s.installed && s.logged_in));
+  el.classList.toggle("set-warn", !!s && $("set-codex-enabled").checked && !(s.installed && s.logged_in !== false));
 }
 
 // Several backends can answer the "why?" chat, so spell out which one the current fields select:

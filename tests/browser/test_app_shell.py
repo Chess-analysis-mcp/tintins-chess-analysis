@@ -1,5 +1,6 @@
 """Around the board: settings, first run, launching the app, the phone popover and the notices."""
 import re
+from pathlib import Path
 
 import pytest
 
@@ -63,6 +64,29 @@ def test_settings_are_saved(open_board):
     board.app.restart()
     board.reload()
     check()
+
+
+def test_settings_leave_codex_alone_until_it_is_turned_on(board):
+    home = Path(board.app.env["HOME"])
+    codex = home / ".local/bin/codex"
+    codex.parent.mkdir(parents=True)
+    codex.write_text('#!/bin/sh\ntouch "$HOME/codex-ran"\necho Logged in using ChatGPT\n')
+    codex.chmod(0o755)
+
+    def chatgpt():
+        form = open_settings(board, "Engine & AI")
+        option = form.locator("#set-ai-opt-codex")
+        if option.get_attribute("open") is None:
+            option.locator("summary").first.click()
+        return form, form.locator("#set-codex-status")
+
+    form, status = chatgpt()
+    expect(status).to_contain_text("Codex CLI found. Turn this on and save")
+    form.get_by_label("Use my ChatGPT subscription").check()
+    save(form)
+    assert not (home / "codex-ran").exists()
+    _, status = chatgpt()
+    expect(status).to_have_text("Codex CLI found and signed in with ChatGPT.")
 
 
 def test_cancelling_settings_changes_nothing(board):
