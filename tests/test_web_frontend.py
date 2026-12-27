@@ -187,3 +187,9 @@ def test_opaque_origin_allowed_for_reads_blocked_for_writes():
     client = TestClient(app_module.create_app())
     assert client.get("/api/app-config", headers={"origin": "null"}).status_code == 200
     assert client.post("/api/chat", headers={"origin": "null"}, json={"question": "hi"}).status_code == 403
+
+
+def test_the_loading_page_asks_for_new_progress_each_time():
+    """Safari reuses the first copy of a script it loads again from the same address."""
+    page = (FRONTEND / "loading.html").read_text(encoding="utf-8")
+    assert 's.src = "progress.js?" + Date.now();' in page

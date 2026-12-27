@@ -119,7 +119,8 @@
       if (done) return;
       const s = document.createElement("script");
       // Sibling of this page (the launcher copies loading.html + progress.js into one writable dir).
-      s.src = "progress.js";
+      // The changing number is for Safari, which reuses its first copy of the same address.
+      s.src = "progress.js?" + Date.now();
       s.onload = s.onerror = function () { s.remove(); };
       document.body.appendChild(s);
       setTimeout(pollProgress, 700);
