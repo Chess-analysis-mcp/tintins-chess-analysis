@@ -200,9 +200,10 @@ fi
 # bundle itself is read-only, so we can't write beside the in-bundle copy). The splash re-loads that
 # file to advance a real progress bar during the slow first-run install. A failed copy falls back to
 # the in-bundle splash (spinner only, no bar; no regression).
+# The address goes into the copy too, because macOS can drop the #... part when it opens a file.
 SPLASH_DIR="$SUPPORT/splash"
 SPLASH="file://${REPO// /%20}/frontend/loading.html#${HOST}:${PORT}"
-if mkdir -p "$SPLASH_DIR" 2>/dev/null && cp "$REPO/frontend/loading.html" "$SPLASH_DIR/loading.html" 2>/dev/null; then
+if mkdir -p "$SPLASH_DIR" 2>/dev/null && sed "s|127.0.0.1:8765|${HOST}:${PORT}|" "$REPO/frontend/loading.html" 2>/dev/null > "$SPLASH_DIR/loading.html"; then
   : > "$SPLASH_DIR/progress.js" 2>/dev/null || true   # clear any stale progress from a prior run
   export CHESS_INSTALL_PROGRESS="$SPLASH_DIR/progress.js"
   SPLASH="file://${SPLASH_DIR// /%20}/loading.html#${HOST}:${PORT}"

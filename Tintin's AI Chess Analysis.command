@@ -117,9 +117,10 @@ fi
 # Copy the splash into a writable scratch dir so the installer can drop a sibling progress.js beside
 # it — the splash re-loads that file (as a <script>) to advance a real progress bar during the slow
 # first-run install. A failed copy just opens the in-place splash (spinner only, no bar; no regression).
+# The address goes into the copy too, because macOS can drop the #... part when it opens a file.
 SPLASH_DIR="${TMPDIR:-/tmp}/tintin-chess-splash"
 SPLASH="file://${PWD// /%20}/frontend/loading.html#${HOST}:${PORT}"
-if mkdir -p "$SPLASH_DIR" 2>/dev/null && cp "frontend/loading.html" "$SPLASH_DIR/loading.html" 2>/dev/null; then
+if mkdir -p "$SPLASH_DIR" 2>/dev/null && sed "s|127.0.0.1:8765|${HOST}:${PORT}|" "frontend/loading.html" 2>/dev/null > "$SPLASH_DIR/loading.html"; then
   : > "$SPLASH_DIR/progress.js" 2>/dev/null || true   # clear any stale progress from a prior run
   export CHESS_INSTALL_PROGRESS="$SPLASH_DIR/progress.js"
   SPLASH="file://${SPLASH_DIR// /%20}/loading.html#${HOST}:${PORT}"

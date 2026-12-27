@@ -219,3 +219,19 @@ def test_windows_launcher_of_an_older_version_resumes_after_the_pull(newline, re
     """
     text = (ROOT / f"{NAME}.bat").read_bytes().replace(b"\r\n", b"\n").replace(b"\n", newline)
     assert text.index(b"goto apply_pulled" + newline) < resumes_at <= text.index(b":apply_pulled" + newline)
+
+
+@posix_only
+@pytest.mark.parametrize("path, start, end", [
+    ("scripts/build_app.sh", "# The address goes into the copy too[^\n]*", "progress 5 "),
+    (f"{NAME}.command", "# The address goes into the copy too[^\n]*", "# Apply a staged update"),
+])
+def test_the_loading_page_knows_a_custom_port(tmp_path, path, start, end):
+    """macOS can drop the #host:port when it hands the page to the browser."""
+    snippet = _snippet(path, start, end)
+    env = {"PATH": "/usr/bin:/bin", "REPO": str(ROOT), "SUPPORT": str(tmp_path), "TMPDIR": str(tmp_path),
+           "HOST": "127.0.0.1", "PORT": "8799"}
+    subprocess.run(["bash", "-uc", "RELAUNCHED=; open() { :; }\n" + snippet], cwd=ROOT, env=env, check=True)
+    page = next(tmp_path.glob("*/loading.html")).read_text(encoding="utf-8")
+    assert 'return "http://127.0.0.1:8799";' in page
+    assert page.replace("8799", "8765") == (ROOT / "frontend/loading.html").read_text(encoding="utf-8")
