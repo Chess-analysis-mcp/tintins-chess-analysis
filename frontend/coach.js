@@ -107,9 +107,7 @@ async function ask(event) {
     pgn: game?.pgn, player: game?.player,
     fen: chess.fen(), last_move: moveInQuestion.san, move_fen: moveInQuestion.fen,
   };
-  const question = input.value.trim() || (about.last_move
-    ? `Why is ${about.last_move} bad here?`
-    : "What's the best move in this position, and why?");
+  const question = input.value.trim() || input.placeholder; // the suggested one
   input.value = "";
   $("chat-send").disabled = true;
   const line = addMessage($("chat-messages"), "user", question);

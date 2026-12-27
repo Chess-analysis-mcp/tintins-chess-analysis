@@ -42,13 +42,21 @@ def test_a_question_gets_an_answer(opened, outside):
     assert any("hangs the knight" in text for text in earlier), "the follow-up lost the conversation"
 
 
-def test_sending_nothing_asks_about_the_move(opened, outside):
+def test_sending_nothing_asks_the_suggested_question(opened, outside):
+    opened.panel("AI coach")
+    box = opened.page.locator("#chat-input")
+    expect(box).to_have_attribute("placeholder", "What's the best move here?")
+    opened.button("Next move", exact=True).click()
+    expect(box).to_have_attribute("placeholder", "What's the idea behind e4?")
     opened.page.locator("#next-mistake").click()
     opened.shows(game_at(KNIGHT_LOSS))
-    opened.panel("AI coach")
+    expect(box).to_have_attribute("placeholder", "Why is Nxe5 wrong here?")
     ask(opened, "")
-    expect(messages(opened).first).to_contain_text("Nxe5")
+    expect(messages(opened).first).to_have_text("Why is Nxe5 wrong here?")
+    assert "Why is Nxe5 wrong here?" in asked(outside)
     expect(messages(opened).last).to_contain_text("Develop your pieces first.")
+    opened.play("c4f7")  # a bad move of the user's own
+    expect(box).to_have_attribute("placeholder", "Why is Bxf7+ wrong here?")
 
 
 def test_a_broken_coach_says_so(opened, outside):

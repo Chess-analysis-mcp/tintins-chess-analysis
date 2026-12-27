@@ -206,10 +206,10 @@
 
 /* --- AI coach --- */
 #chat-messages { max-height: 40vh; margin-bottom: 10px; }
+#chat-form { margin-bottom: 14px; }
 #chat-form input:focus { border-color: var(--accent); }
 #chat-send, #coach-ai-btn { background: #197adf; color: white; border: 0; border-radius: 9px; padding: 10px 16px; }
 #chat-send { font-size: 20px; }
-.chat-hint { margin: 6px 0 14px; font-size: 12px; }
 /* Hides or shows the quick summary once the AI has written one. */
 .coach-toggle {
   margin-bottom: 8px; padding: 2px 0; background: none; border: 0; border-radius: 10px;

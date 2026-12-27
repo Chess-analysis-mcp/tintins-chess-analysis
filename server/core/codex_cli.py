@@ -182,7 +182,7 @@ def status() -> dict:
     """The setup check's line for this backend."""
     auth = login_status()
     if auth["logged_in"]:
-        return {"ok": True, "detail": "Codex connected with ChatGPT", "sees_moves": True}
+        return {"ok": True, "detail": "Codex connected with ChatGPT"}
     return {"ok": False, "detail": "Codex unavailable",
             "hint": "Sign in with codex login." if auth["installed"] else "Install the Codex CLI."}
 

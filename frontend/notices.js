@@ -29,9 +29,6 @@ export async function checkSetup() {
   $("coach-connection").textContent = cl.ok ? "Snowie · " + (cl.detail || "AI coach") : "Snowie · Coach disconnected";
   $("connection-state").textContent = cl.ok ? cl.detail : cl.hint;
   $("coach-connection").classList.toggle("connected", !!cl.ok);
-  $("chat-hint").textContent = cl.sees_moves
-    ? "Questions include this position, engine lines and the game’s moves."
-    : "Questions include this position and its engine lines.";
   const arch = sf.arch || { suboptimal: false };
 
   if (!sf.ok) {

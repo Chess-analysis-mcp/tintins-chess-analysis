@@ -196,9 +196,19 @@ function show() {
   refreshEngineLines();
 }
 
+// What the coach is asked when the user sends nothing. It is the text in the empty question box.
+function suggestQuestion() {
+  const { san } = moveInQuestion;
+  const kind = exploring ? verdict?.classification : timeline[describedMove()]?.classification;
+  $("chat-input").placeholder = !san ? "What's the best move here?"
+    : ["inaccuracy", "mistake", "blunder"].includes(kind) ? `Why is ${san} wrong here?`
+    : `What's the idea behind ${san}?`;
+}
+
 // Everything that depends on the position or on how far the review is.
 function renderPosition() {
   if (!onScreen) return;
+  suggestQuestion();
   const tried = exploring && chess.history({ verbose: true }).at(-1);
   const uci = timeline[cur - 1]?.move_uci;
   const lastMove = tried ? [tried.from, tried.to] : uci && [uci.slice(0, 2), uci.slice(2, 4)];
