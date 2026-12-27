@@ -168,6 +168,7 @@ async function check(from, to) {
 // `line` is the solution of a puzzle from the user's own games.
 function finish(p, outcome, line) {
   p.state = "done";
+  p.status = "";
   p.hint = null;
   p.outcome = outcome;
   p.verdict = verdict(p);

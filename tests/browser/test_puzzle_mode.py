@@ -65,6 +65,7 @@ def test_solving_after_a_miss_costs_rating(trainer):
     trainer.shows(puzzle.start)  # the piece goes back
     puzzle.solve(trainer)
     expect(verdict(trainer)).to_contain_text(re.compile(r"Solved after a miss  1500 → 1\d+ \(-\d+\)$"))
+    expect(trainer.page.locator("#pz-status")).to_have_text("")  # no longer asks to try again
     rating_becomes(trainer, lambda r: r < 1500, "a lower rating")
 
 
