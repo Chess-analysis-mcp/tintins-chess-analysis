@@ -5,65 +5,23 @@ owns the scores, so a failed import or an interrupted review cannot erase one.
 """
 from __future__ import annotations
 
-import functools
-import hashlib
 import io
 import logging
 import os
-import re
 import sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
-from urllib.parse import urlsplit
 
 import chess.pgn
 
 from server import config
 from . import history, multipgn
 from .evaluation import classify_speed
+from .game_info import clean_date, game_url_from_headers, key, link_key, played_at, player_result
+from .identity import platform_of, resolve_player
 
 _log = logging.getLogger(__name__)
 MAX_ATTEMPTS = 2  # a synced game that fails is tried once more, then left for the user to retry
-
-
-def link_key(value: str | None) -> str:
-    """Map numeric or UUID Chess.com links and Lichess player links to game IDs."""
-    try:
-        url = urlsplit((value or "").strip())
-        host = (url.hostname or "").lower().removeprefix("www.")
-    except ValueError:
-        return ""
-    if host == "chess.com":
-        match = re.fullmatch(
-            r"/(?:analysis/)?(?:game/(?:live|daily)|live/game|daily/game|game)/([a-zA-Z0-9-]+)/?", url.path)
-        if match and match[1] not in ("live", "daily"):
-            mode = "daily" if "daily" in url.path else "live"
-            return "chesscom:" + mode + ":" + match[1].lower()
-    if host == "lichess.org":
-        match = re.fullmatch(r"/([a-zA-Z0-9]{8})(?:[a-zA-Z0-9]{4})?(?:/(?:white|black))?/?", url.path)
-        # /training and /analysis are eight letters too. Real ids practically always mix in a digit
-        # or a capital; the rare one that doesn't is matched by its moves instead.
-        if match and not re.fullmatch("[a-z]+", match[1]):
-            return "lichess:" + match[1]
-    return ""
-
-
-@functools.lru_cache(maxsize=20000)
-def key(pgn: str) -> str:
-    headers = multipgn.headers_of(pgn)
-    for name in ("Link", "Site"):
-        direct = link_key(headers.get(name))
-        if direct:
-            return direct
-    # PGNs without permanent links may vary in comments or whitespace.
-    game = chess.pgn.read_game(io.StringIO(pgn))
-    fields = [headers.get(k, "").strip().casefold() for k in ("White", "Black", "FEN")]
-    fields.append(history._played_at(headers))
-    if game is not None and game.next():
-        fields.extend(m.uci() for m in game.mainline_moves())
-    else:
-        fields.append(pgn.strip())
-    return "pgn:" + hashlib.sha256("\n".join(fields).encode()).hexdigest()
 
 
 def is_standard(pgn: str) -> bool:
@@ -96,7 +54,6 @@ def _side(headers, handle, preference):
         for color in ("White", "Black"):
             if headers.get(color, "").casefold() == handle.casefold():
                 return color.lower()
-    from .game_analysis import resolve_player
     return resolve_player(headers, "auto")
 
 
@@ -152,12 +109,12 @@ def _pending(row):
         "game_id": row["id"], "source": row["source"], "state": row["state"], "attempts": row["attempts"],
         "pgn": row["pgn"], "has_pgn": True, "reviewed_side": side,
         "white": headers.get("White", "?"), "black": headers.get("Black", "?"),
-        "game_url": history.game_url_from_headers(headers),
+        "game_url": game_url_from_headers(headers),
         "speed": classify_speed(headers.get("TimeControl"), headers.get("Event")),
-        "date": history._clean_date(headers), "played_at": history._played_at(headers),
+        "date": clean_date(headers), "played_at": played_at(headers),
         "time_control": headers.get("TimeControl"), "opening": headers.get("Opening"),
         "opponent_elo": headers.get(other + "Elo"),
-        "player_result": history._player_result(headers.get("Result", "*"), side),
+        "player_result": player_result(headers.get("Result", "*"), side),
         "accuracy": None, "counts": {}, "imported_at": row["imported_at"],
     }
 
@@ -207,7 +164,7 @@ def rows():
                 continue
         origin = identity.partition(":")[0]
         if origin not in ("chesscom", "lichess"):
-            platform = history._platform_from_headers(multipgn.headers_of(row.get("pgn") or ""))
+            platform = platform_of(multipgn.headers_of(row.get("pgn") or ""))
             origin = platform if platform in ("chesscom", "lichess") else "pgn"
         row.update(state="reviewed", source=origin, library_id=identity)
         merged[identity] = row

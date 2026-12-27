@@ -126,6 +126,13 @@ def _resolve_stockfish() -> str:
     return "stockfish"
 
 
+def find_stockfish(path: str | None = None) -> str:
+    """The Stockfish at `path` (default: the configured one) if it can be run, else ""."""
+    path = clean_path(path) or STOCKFISH_PATH
+    # which() misses a full Windows path whose extension isn't in PATHEXT, so look at the file too.
+    return shutil.which(path) or (path if os.path.isfile(path) and os.access(path, os.X_OK) else "")
+
+
 def stockfish_install_hint(path: str | None = None) -> str:
     """One-line, copy-pasteable guidance shown when Stockfish can't be launched."""
     tried = path or STOCKFISH_PATH
@@ -199,8 +206,7 @@ def stockfish_arch_report(path: str | None = None) -> dict:
     the wrong build). This flags that case so the UI can offer a one-click swap to the native arm64
     build. Best-effort and macOS-only; everywhere else ``suboptimal`` is False.
     """
-    resolved = clean_path(path) or STOCKFISH_PATH
-    resolved = shutil.which(resolved) or (resolved if os.path.isfile(resolved) else "")
+    resolved = find_stockfish(path)
     if not resolved or not is_apple_silicon():
         return {"suboptimal": False, "hardware": "", "binary": "", "path": resolved, "can_fix": False}
     binary = macho_arch(resolved)
@@ -227,8 +233,6 @@ DEFAULT_DEPTH: int = int(os.environ.get("CHESS_DEFAULT_DEPTH", "18"))
 # full-game review finishes in reasonable time; positions can be re-deepened on
 # demand via get_engine_line.
 SWEEP_DEPTH: int = int(os.environ.get("CHESS_SWEEP_DEPTH", "16"))
-
-DEFAULT_MULTIPV: int = int(os.environ.get("CHESS_DEFAULT_MULTIPV", "1"))
 
 # Engine process pool size. 1-2 is plenty for a single-user local tool. Default 2 so the
 # web /evaluate route and a concurrent MCP call don't serialise behind one engine.
@@ -312,8 +316,7 @@ _compose_identity(
 
 # Game history (personalised coaching). Each analysed game is appended as one line to
 # <DATA_DIR>/history/games.jsonl, deduped by (game_id, reviewed_side). Identity aliases
-# (one person, several lichess/chess.com accounts) live in <DATA_DIR>/identities.json, and
-# a rebuildable per-player profile is cached in <DATA_DIR>/profiles/<player_id>.json.
+# (one person, several lichess/chess.com accounts) live in <DATA_DIR>/identities.json.
 # CHESS_DATA_DIR overrides the location; CHESS_HISTORY=0 disables recording entirely.
 # (_default_data_dir / _resolve_data_dir are defined near the top so Stockfish detection can
 # also see the managed-engine path under DATA_DIR.)
@@ -328,7 +331,7 @@ HISTORY_ENABLED: bool = os.environ.get("CHESS_HISTORY", "1") != "0"
 ANALYSIS_CACHE_ENABLED: bool = os.environ.get("CHESS_ANALYSIS_CACHE", "1") != "0"
 ANALYSIS_CACHE_MAX: int = int(os.environ.get("CHESS_ANALYSIS_CACHE_MAX", "1000"))
 
-# The engine-grounded templated coaching blurb (history.coach_summary) is always attached to a
+# The engine-grounded templated coaching blurb (summary.coach_summary) is always attached to a
 # session summary — it's free (no engine/Claude work). The richer, Claude-WRITTEN summary is
 # generated on demand via /api/coach (a button in the UI), so it only spends the user's Claude
 # subscription when asked. This flag controls whether the UI presses that button AUTOMATICALLY for
@@ -405,7 +408,7 @@ def _parse_elo(raw: str | None) -> int | None:
 
 
 # The reviewed player's skill, used to tune how strict mistake detection is (stronger players get
-# smaller win%-drop cutoffs flagged + a deeper sweep). None = "Auto": read each game's Elo from the
+# smaller win%-drop cutoffs flagged). None = "Auto": read each game's Elo from the
 # PGN headers. A set value overrides the PGN. Surfaced editably in the Settings panel ("Skill level").
 PLAYER_ELO: int | None = _parse_elo(os.environ.get("CHESS_PLAYER_ELO"))
 
@@ -604,7 +607,7 @@ LOCAL_LLM_API_KEY_HEADER: str = os.environ.get("CHESS_LOCAL_LLM_API_KEY_HEADER",
 # (see server.core.anthropic_api), billed per token instead of riding the Claude subscription that
 # headless `claude -p` uses. Opt-in only: blank means the default subscription path.
 # NOTE the CHESS_ prefix. We deliberately do NOT read ANTHROPIC_API_KEY, because a developer with
-# that exported would otherwise be silently switched onto per-token billing; claude_bridge strips
+# that exported would otherwise be silently switched onto per-token billing; claude_cli strips
 # it from the `claude -p` child env for the same reason.
 ANTHROPIC_API_KEY: str = os.environ.get("CHESS_ANTHROPIC_API_KEY", "").strip()
 ANTHROPIC_MODEL: str = os.environ.get("CHESS_ANTHROPIC_MODEL", "").strip()
@@ -616,7 +619,7 @@ CODEX_ENABLED: bool = os.environ.get("CHESS_CODEX", "0") == "1"
 CODEX_MODEL: str = os.environ.get("CHESS_CODEX_MODEL", "").strip()
 
 # --- Puzzle mode (server.core.puzzles / puzzle_rating) ------------------------------------------
-# A tactical-trainer built on the same substrate (board, engine, claude_bridge, DATA_DIR). Puzzles
+# A tactical-trainer built on the same substrate (board, engine, AI coach, DATA_DIR). Puzzles
 # ship as small compressed JSONL: a committed offline baseline (server/data/puzzles/baseline.jsonl.gz,
 # >=100/band) plus dense per-band shards downloaded on demand (P3) from a SEPARATE data repo so the
 # app's Releases tab stays app-versions-only. Per-user state (rating, seen_ids, streak) lives in

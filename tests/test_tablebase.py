@@ -4,7 +4,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from server import claude_bridge
+from server import ai_coach
 from server.core import tablebase
 
 # KQ vs K, White to move — a textbook tablebase win.
@@ -90,25 +90,25 @@ def test_flip_inverts_perspective():
     assert tablebase.flip({"category": "cursed-win"})["category"] == "blessed-loss"
 
 
-# --- formatting (claude_bridge) ---------------------------------------------------------------
+# --- formatting (ai_coach) ---------------------------------------------------------------
 
 
 def test_current_fact_mentions_exact_and_outcome():
-    fact = claude_bridge._tablebase_current_fact({"category": "draw", "men": 5})
+    fact = ai_coach._tablebase_current_fact({"category": "draw", "men": 5})
     assert "EXACT" in fact and "DRAW" in fact
 
 
 def test_move_fact_flags_thrown_away_result():
     before = {"category": "win", "men": 5, "dtm": 12, "dtz": 12}
     after = {"category": "draw", "men": 5}
-    fact = claude_bridge._tablebase_move_fact(before, after, "Kf6")
+    fact = ai_coach._tablebase_move_fact(before, after, "Kf6")
     assert "threw away" in fact and "Kf6" in fact
 
 
 def test_move_fact_holds_result():
     before = {"category": "win", "men": 5, "dtm": 12, "dtz": 12}
     after = {"category": "win", "men": 5, "dtm": 11, "dtz": 11}
-    fact = claude_bridge._tablebase_move_fact(before, after, "Qd5")
+    fact = ai_coach._tablebase_move_fact(before, after, "Qd5")
     assert "holds the result" in fact
 
 
@@ -120,7 +120,7 @@ def test_criticality_only_move():
             {"win_percent": 60.0, "line_san": ["Qa1"]},
         ],
     }
-    out = claude_bridge._criticality(info)
+    out = ai_coach._criticality(info)
     assert out and "ONLY good move" in out
 
 
@@ -132,7 +132,7 @@ def test_criticality_silent_when_alternatives_close():
             {"win_percent": 68.0, "line_san": ["Nc3"]},
         ],
     }
-    assert claude_bridge._criticality(info) is None
+    assert ai_coach._criticality(info) is None
 
 
 # --- positive coaching: strengths + sound sacrifices ------------------------------------------
@@ -170,7 +170,7 @@ def test_sacrifice_fires_on_quiet_piece_offer():
         move_san="Ng5",
         move_uci="f3g5",
     )
-    d = claude_bridge._sac_detail(m)
+    d = ai_coach._sac_detail(m)
     assert d is not None
     assert d["invested"] == 3 and d["is_capture"] is False and d["quiet"] == 1
 
@@ -183,7 +183,7 @@ def test_sacrifice_fires_on_capturing_sac_with_check():
         move_san="Bxh7+",
         move_uci="c1h7",
     )
-    d = claude_bridge._sac_detail(m)
+    d = ai_coach._sac_detail(m)
     assert d is not None
     assert d["invested"] == 2 and d["captured"] == 1 and d["gives_check"] is True
 
@@ -196,7 +196,7 @@ def test_sacrifice_ignores_even_recapture_trap():
         move_san="Nxd5",
         move_uci="f4d5",
     )
-    assert claude_bridge._sac_detail(m) is None
+    assert ai_coach._sac_detail(m) is None
 
 
 def test_sacrifices_skips_already_winning_and_unsound():
@@ -210,7 +210,7 @@ def test_sacrifices_skips_already_winning_and_unsound():
     unsound = _move(win_before=55.0, win_after=20.0, **sac)  # engine says it loses — not sound
     blunder = _move(classification="blunder", **sac)  # not a "good"/"best" move
     sess = ReviewSession(pgn="", player="white", all_moves=[winning, unsound, blunder])
-    assert claude_bridge._sacrifices(sess) == []
+    assert ai_coach._sacrifices(sess) == []
 
 
 def test_strengths_clean_conversion():
@@ -221,7 +221,7 @@ def test_strengths_clean_conversion():
         _move(ply=7, move_number=23, win_before=95.0, classification="good"),
     ]
     sess = ReviewSession(pgn="", player="white", result="1-0", all_moves=moves)
-    out = claude_bridge._strengths(sess)
+    out = ai_coach._strengths(sess)
     assert any("Clean conversion" in s for s in out)
 
 
@@ -235,7 +235,7 @@ def test_strengths_silent_when_winning_then_blundered():
     sess = ReviewSession(
         pgn="", player="white", result="0-1", accuracy_white=60.0, accuracy_black=85.0, all_moves=moves
     )
-    out = claude_bridge._strengths(sess)
+    out = ai_coach._strengths(sess)
     assert not any("Clean conversion" in s for s in out)
 
 
@@ -248,5 +248,5 @@ def test_strengths_high_accuracy():
         accuracy_black=93.0,
         all_moves=[_move(color="black")],
     )
-    out = claude_bridge._strengths(sess)
+    out = ai_coach._strengths(sess)
     assert any("High accuracy" in s and "93" in s for s in out)

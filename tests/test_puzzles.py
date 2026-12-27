@@ -6,6 +6,9 @@ for rating-band, theme, seen-exclusion and the per-user seeded-shuffle behaviour
 """
 from __future__ import annotations
 
+import gzip
+import json
+
 import pytest
 
 from server import config
@@ -201,6 +204,7 @@ def test_is_trainable_theme():
     assert puzzles.is_trainable_theme("backRankMate")
     assert not puzzles.is_trainable_theme("master")
     assert not puzzles.is_trainable_theme("oneMove")
+    assert not puzzles.is_trainable_theme("rookEndgame")
 
 
 def test_weakness_bias_ignores_metadata_tags(monkeypatch):
@@ -232,3 +236,17 @@ def test_candidates_fall_back_when_all_high_rd(monkeypatch):
     monkeypatch.setattr(config, "PUZZLE_MAX_RD", 130)
     # Better an unrated puzzle than none: the filter falls back when it would empty the pool.
     assert puzzles._candidates(1500, None)
+
+
+def test_puzzles_that_need_an_underpromotion_are_never_loaded(tmp_path):
+    """The board always promotes to a queen. The opponent may promote to anything."""
+    lines = {
+        "solver knight": ["g4g3", "f2f1n"], "solver knight later": ["a1a2", "b1b2", "a2a3", "f2f1n"],
+        "solver queen": ["g4g3", "f2f1q"], "opponent rook": ["a1a2", "b1b2", "h7h8r", "f6h8"],
+    }
+    shard = tmp_path / "band_600_700.jsonl.gz"
+    with gzip.open(shard, "wt", encoding="utf-8") as fh:
+        for pid, moves in lines.items():
+            fh.write(json.dumps({"id": pid, "moves": moves}) + "\n")
+    assert [p["id"] for p in puzzles._load_jsonl_gz(str(shard))] == ["solver queen", "opponent rook"]
+    assert puzzles.get_puzzle("LjZL1") is None  # the one that was in the baseline

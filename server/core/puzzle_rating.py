@@ -275,7 +275,7 @@ def record_result(
 
     Streak + per-theme stats always update; the Glicko rating only moves when `rated` (the
     RD-gate + first-try rule is decided by the caller). Returns
-    `{rating_before, rating_after, delta, rated, streak}`.
+    `{rating_before, rating_after, delta, rated, streak}`, in whole numbers for display.
     """
     rating_before = state["rating"]
     solved = score >= 1.0
@@ -316,10 +316,11 @@ def record_result(
         "date": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     })
 
+    before, after = round(rating_before), round(rating_after)
     return {
-        "rating_before": round(rating_before, 1),
-        "rating_after": round(rating_after, 1),
-        "delta": round(rating_after - rating_before, 1),
+        "rating_before": before,
+        "rating_after": after,
+        "delta": after - before,
         "rated": rated,
         "streak": state["streak"],
     }

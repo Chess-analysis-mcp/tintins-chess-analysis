@@ -185,21 +185,27 @@ Speed = Literal["bullet", "blitz", "rapid", "classical", "correspondence", "unkn
 _SPEED_KEYWORDS = ("bullet", "blitz", "rapid", "classical", "correspondence")
 
 
-def time_control_clock(time_control: str | None) -> tuple[float, float] | None:
-    """(base_seconds, increment_seconds) from a PGN TimeControl, or None when it isn't a
-    sudden-death clock ("-", "?", empty, or a correspondence "days" spec like "1/259200")."""
-    tc = (time_control or "").strip()
-    if not tc or tc in ("-", "?"):
-        return None
-    head, _, inc = tc.partition("+")
-    if "/" in head:  # "1/259200" = correspondence (days), not a sudden-death clock
-        return None
+def time_control_base(time_control: str | None) -> float | None:
+    """Base seconds from a PGN TimeControl ("600+0", "600"), or None when it isn't a sudden-death
+    clock ("-", "?", empty, or a correspondence "days" spec like "1/259200")."""
     try:
-        base = float(head)
-        increment = float(inc) if inc else 0.0
+        base = float((time_control or "").partition("+")[0])  # "1/259200" and "-" aren't numbers
     except ValueError:
         return None
-    return (base, increment) if base > 0 else None
+    return base if base > 0 else None
+
+
+def time_control_clock(time_control: str | None) -> tuple[float, float] | None:
+    """(base_seconds, increment_seconds) from a PGN TimeControl, or None when either is unreadable.
+
+    Several stages ("5400+30:1800+30") have a base but no single increment, so only
+    `time_control_base` can read those."""
+    base = time_control_base(time_control)
+    inc = (time_control or "").strip().partition("+")[2]
+    try:
+        return (base, float(inc) if inc else 0.0) if base else None
+    except ValueError:
+        return None
 
 
 def classify_speed(time_control: str | None, event: str | None = None) -> Speed:

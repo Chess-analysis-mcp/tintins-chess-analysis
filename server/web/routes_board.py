@@ -15,8 +15,9 @@ from server import config
 from server.core import app_liveness
 from server.core import lines
 from server.core import local_llm
-from server.core import history as history_mod
+from server.core import game_info
 from server.core import session as session_mod
+from server.core.summary import summarize_session
 from server.web.local_client import is_local_client
 
 router = APIRouter()
@@ -98,7 +99,7 @@ class BestMovesBody(BaseModel):
 
 @router.get("/doctor")
 def get_doctor() -> dict:
-    """Structured environment self-check for the UI setup banner (Python / Stockfish / claude CLI).
+    """Structured environment self-check for the UI setup banner (Python / Stockfish / AI coach).
     Mirrors `python -m server.doctor`; best-effort, never raises."""
     from server import doctor
 
@@ -146,14 +147,14 @@ def get_session() -> dict:
     sess = session_mod.get_session()
     if sess is None:
         return {"empty": True}
-    summary = session_mod.summarize_session(sess)
+    summary = summarize_session(sess)
     summary["explore_fen"] = sess.explore_fen
     # The raw PGN, so the board can re-analyse this same game from the other side without a refetch.
     # Web-only (kept off summarize_session so the MCP tool output stays compact).
     summary["pgn"] = sess.pgn
     # A link back to the game on Lichess/Chess.com (from the PGN's Site/Link header), so the board
     # header can offer an "open on the source site" arrow. Web-only.
-    summary["game_url"] = history_mod.game_url_from_headers(sess.headers)
+    summary["game_url"] = game_info.game_url_from_headers(sess.headers)
     # An already-generated AI coach summary (from this session or restored from cache), so reopening
     # a game shows it immediately instead of making the user press "Generate". Web-only.
     summary["coach_ai_text"] = sess.coach_ai_text
@@ -260,36 +261,6 @@ def threats(body: BestMovesBody) -> JSONResponse:
         if ln.get("line_uci")
     ]
     return JSONResponse({"side_to_move": info["side_to_move"], "depth": depth, "moves": moves})
-
-
-@router.get("/position/{index}")
-def get_position(index: int) -> JSONResponse:
-    """FEN one move before mistake `index`, plus metadata. Moves the review cursor."""
-    res = session_mod.goto_core(index)
-    status = 404 if "error" in res else 200
-    return JSONResponse(res, status_code=status)
-
-
-@router.post("/legal-moves")
-def legal_moves(body: FenBody) -> JSONResponse:
-    """Legal destination map for a FEN (parity/validation against client-side chess.js)."""
-    try:
-        board = chess.Board(body.fen)
-    except ValueError as exc:
-        return JSONResponse({"error": f"Invalid FEN: {exc}"}, status_code=400)
-
-    dests: dict[str, list[str]] = {}
-    for mv in board.legal_moves:
-        dests.setdefault(chess.square_name(mv.from_square), []).append(
-            chess.square_name(mv.to_square)
-        )
-    return JSONResponse(
-        {
-            "dests": dests,
-            "turn": "white" if board.turn == chess.WHITE else "black",
-            "check": board.is_check(),
-        }
-    )
 
 
 @router.post("/evaluate")

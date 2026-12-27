@@ -18,7 +18,7 @@ import chess
 import chess.pgn
 
 from server import config
-from server.core import engine, history, openings
+from server.core import engine, openings
 from server.core.evaluation import (
     aggregate_accuracy,
     classify,
@@ -31,6 +31,9 @@ from server.core.evaluation import (
     time_control_clock,
     win_percent_from_score,
 )
+from server.core.identity import platform_of, resolve_player
+from server.core.motifs import game_phase
+from server.core.move_coach import annotate
 from server.core.session import MoveReview, ReviewSession
 
 
@@ -126,26 +129,6 @@ def _pv_to_san(board: chess.Board, pv_uci: list[str], *, max_plies: int = 12) ->
     return sans
 
 
-def resolve_player(headers: dict[str, str], player: str) -> str:
-    """Resolve player='white'|'black'|'auto' to a concrete color."""
-    p = (player or "auto").lower()
-    if p in ("white", "black"):
-        return p
-    # auto: match any of my handles (CHESS_USERNAME + CHESS_ALIASES, plus handles learned from
-    # uploads in identities.json) against the PGN headers.
-    mine = {config.USERNAME.lower().strip()} | {a for _, a in config.USERNAME_ALIASES}
-    try:
-        mine |= history.my_handles()
-    except Exception:  # noqa: BLE001 - identity lookup must never break side detection
-        pass
-    mine.discard("")
-    if headers.get("White", "").lower().strip() in mine:
-        return "white"
-    if headers.get("Black", "").lower().strip() in mine:
-        return "black"
-    return "white"
-
-
 # Lichess ratings run noticeably higher than chess.com / FIDE for the same player, so we pull
 # them down to a common scale before mapping Elo -> thresholds. Rough and time-control-dependent;
 # tune to taste. (chess.com is taken as the baseline at offset 0.)
@@ -153,15 +136,6 @@ _ELO_OFFSETS = {"lichess": -200, "chesscom": 0}
 
 # Named sensitivity presets -> a representative normalized Elo.
 _SENSITIVITY_ELO = {"casual": 1000.0, "default": 1500.0, "strong": 2000.0, "master": 2400.0}
-
-
-def _detect_platform(headers: dict[str, str]) -> str | None:
-    blob = " ".join(headers.get(k, "") for k in ("Site", "Link", "Event")).lower()
-    if "lichess" in blob:
-        return "lichess"
-    if "chess.com" in blob or "chesscom" in blob:
-        return "chesscom"
-    return None
 
 
 def _resolve_review_elo(
@@ -181,8 +155,9 @@ def _resolve_review_elo(
         return float(config.PLAYER_ELO), "settings"
     raw = headers.get("WhiteElo" if me == "white" else "BlackElo", "").strip()
     if raw.isdigit():
-        platform = _detect_platform(headers)
-        return float(int(raw) + _ELO_OFFSETS.get(platform, 0)), (platform or "pgn")
+        platform = platform_of(headers)
+        source = platform if platform in _ELO_OFFSETS else "pgn"
+        return float(int(raw) + _ELO_OFFSETS.get(platform, 0)), source
     return None, None
 
 
@@ -310,7 +285,7 @@ def analyze_game(
             "accuracy": round(acc, 1), "clock": clocks[i],
             "win_loss": round(max(0.0, drop), 2),
             "line": _pv_to_san(before, eval_at.best_pv_uci, max_plies=8),
-            "phase": history._phase(before.fen(), before.fullmove_number),
+            "phase": game_phase(before.fen(), before.fullmove_number),
         })
         if before.turn != my_turn:
             continue
@@ -397,7 +372,6 @@ def analyze_game(
         thresholds=list(thresholds),
         sweep_depth=depth,
     )
-    from .move_coach import annotate
     annotate(session)
     return session
 
@@ -438,7 +412,7 @@ def rescore(sess: ReviewSession) -> ReviewSession:
             classification=grade["classification"], forced=grade["forced"], book=book,
             accuracy=round(grade["accuracy"], 1), clock=played.clock(),
             win_loss=round(max(0.0, grade["drop"]), 2), mistake_index=None,
-            phase=history._phase(before.fen(), before.fullmove_number),
+            phase=game_phase(before.fen(), before.fullmove_number),
         )
         if mine:
             # My own moves saved the evaluation on both sides of them.

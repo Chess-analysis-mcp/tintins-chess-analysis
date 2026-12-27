@@ -7,11 +7,10 @@ from __future__ import annotations
 
 from typing import Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 
-from server import config
-from server.core import openings
-from server.core.evaluation import Classification, aggregate_accuracy
+from server.core import identity, openings
+from server.core.evaluation import Classification
 
 
 class MoveReview(BaseModel):
@@ -79,8 +78,21 @@ class ReviewSession(BaseModel):
     sweep_depth: Optional[int] = None
     # Per-node timeline of the whole game (both sides): one entry per position from the
     # start (node 0) to the final position. Powers the win graph, arrow-key navigation,
-    # and the move/best arrows on the board. Each entry is a plain dict (see build_timeline).
+    # and the move/best arrows on the board. Each entry is a plain dict (see game_analysis._build_timeline).
     timeline: list[dict] = Field(default_factory=list)
+    # The settings a saved review was made with (see analysis_cache).
+    _signature: Optional[list] = PrivateAttr(default=None)
+
+    @property
+    def move_ucis(self) -> list[str]:
+        """Every move of the game, both sides (only the reviewed side if there is no timeline)."""
+        return [n["move_uci"] for n in self.timeline if n.get("move_uci")] or [
+            m.move_uci for m in self.all_moves]
+
+    @property
+    def is_trial(self) -> bool:
+        """Made at a one-off skill level instead of the user's own: shown, never saved."""
+        return (self.elo_source or "").startswith(("explicit", "sensitivity:"))
 
 
 # Module-level singleton.
@@ -117,94 +129,18 @@ def resolve_opening(sess: ReviewSession) -> str:
 def user_side(sess: ReviewSession) -> Optional[str]:
     """Which colour the user played, from their saved handles. None if they aren't in this game."""
     try:
-        from server.core import history
-
-        is_me = history._me_matcher()[0]
-        platform = history._platform_from_headers(sess.headers)
+        is_me = identity.handle_matcher()
+        platform = identity.platform_of(sess.headers)
         sides = [s for s in ("white", "black") if is_me(sess.headers.get(s.capitalize(), ""), platform)]
     except Exception:  # identity lookup must never break a review
         return None
     return sess.player if sess.player in sides else (sides[0] if sides else None)
 
 
-def summarize_session(sess: ReviewSession) -> dict:
-    """Compact, JSON-friendly summary of a session.
-
-    Shared by the MCP `analyze_game` tool and the web `GET /api/session` route so both
-    surfaces present an identical mistake list.
-    """
-    phases = {}
-    for phase in ("opening", "middlegame", "endgame"):
-        scores = {}
-        for color in ("white", "black"):
-            values = [node["accuracy"] for node in sess.timeline if node.get("phase") == phase
-                      and node.get("color") == color and node.get("accuracy") is not None]
-            if values:
-                scores[color] = round(aggregate_accuracy(values), 1)
-        if scores:
-            phases[phase] = scores
-    mistakes = [
-        {
-            "index": i,
-            "ply": m.ply,
-            "move_number": m.move_number,
-            "color": m.color,
-            "move_san": m.move_san,
-            "classification": m.classification,
-            "win_swing": m.win_swing,
-            "eval_before": round(m.eval_before / 100.0, 2),
-            "eval_after": round(m.eval_after / 100.0, 2),
-            "best_move_san": m.best_move_san,
-            "fen_before": m.fen_before,
-            "move_uci": m.move_uci,
-            "comment": m.comment,
-            "explanation": m.explanation,
-            "node_index": m.ply - 1,  # the timeline node whose outgoing move is this mistake
-        }
-        for i, m in enumerate(sess.mistakes)
-    ]
-    # Engine-free coaching blurb (history.coach_summary) — always computed (it's free). Lazy import
-    # avoids a circular dependency (history imports session); never allowed to break the summary.
-    coach = None
-    try:
-        from server.core import history
-
-        coach = history.coach_summary(sess)
-    except Exception:
-        coach = None
-    return {
-        "result": sess.result,
-        "player": sess.player,
-        "user_side": user_side(sess),
-        "white": sess.headers.get("White", "?"),
-        "black": sess.headers.get("Black", "?"),
-        "player_ratings": {"white": sess.headers.get("WhiteElo"), "black": sess.headers.get("BlackElo")},
-        "opening": resolve_opening(sess),
-        "speed": sess.speed,
-        "time_control": sess.headers.get("TimeControl") or None,
-        "accuracy_white": sess.accuracy_white,
-        "accuracy_black": sess.accuracy_black,
-        "performance": sess.performance if config.SHOW_GAME_RATING else {},
-        "phase_accuracy": phases,
-        "decisions": sess.decisions,
-        "engine_name": sess.engine_name,
-        "num_my_moves": len(sess.all_moves),
-        "num_mistakes": len(sess.mistakes),
-        "mistakes": mistakes,
-        "coach_summary": coach,
-        "current_index": sess.current_index,
-        "review_elo": sess.review_elo,
-        "elo_source": sess.elo_source,
-        "thresholds": sess.thresholds,
-        "sweep_depth": sess.sweep_depth,
-    }
-
-
 def goto_core(index: int) -> dict:
     """Move the review cursor to mistake `index` and return the position before it.
 
-    Shared by the MCP `goto_mistake` tool and the web `GET /api/position/{index}` route.
-    Returns an `error` key (rather than raising) so both surfaces handle it uniformly.
+    For the MCP `goto_mistake` tool. Returns an `error` key rather than raising.
     """
     sess = get_session()
     if sess is None:

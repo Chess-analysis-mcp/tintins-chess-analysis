@@ -69,20 +69,17 @@ These are regression checks, not a population-wide precision or recall estimate.
 
 ## Library behavior
 
-Previously the source tabs only displayed an API response. **My games** listed
-completed analyses. A foreground action could supersede a batch before the next
-game was recorded.
-
 The library writes imports to `library.sqlite3` in the data directory before
 starting Stockfish. Completed results still live in the existing history and
-analysis cache. Pending imports are excluded from coaching statistics. Opening
-another game leaves the account-sync worker running. A later sync can resume an
-interrupted import. A synced game that fails is tried once more, then waits in **My games**
+analysis cache. Pending imports are excluded from coaching statistics. Synced games and
+all but the first game of an uploaded file are reviewed one at a time in the background,
+and opening another game doesn't stop them. After a restart, the next sync resumes unfinished
+synced games. Games left over from an upload wait in **My games** until you open them. A synced game that fails is tried once more, then waits in **My games**
 for you to retry it. If the library file is damaged, reviewed games still open and list as usual. To preserve an existing score, opening a game uses its saved
 review. Use **Reanalyze at current settings** to apply a changed depth.
 
-On launch, on return to the visible app and periodically while visible, the
-board refreshes linked accounts. **Automatically sync my games** and its recent-game
+In the double-click app, the board refreshes linked accounts on launch, when you return to
+it and every two minutes while it is visible. Any other board does so when you open **My games**. **Automatically sync my games** and its recent-game
 limit apply to Chess.com and Lichess alike. The My games **Sync** button requests a
 refresh immediately, even with automatic sync off. Sync skips Chess960 and other variants.
 The Chess.com and Lichess tabs only list games until you open one.

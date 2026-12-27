@@ -6,13 +6,18 @@ user's store. Mirrors `test_web_puzzles.py` but through the terminal tool surfac
 """
 from __future__ import annotations
 
+import chess
 import pytest
+from fastapi.testclient import TestClient
 
 from server import config
 from server import mcp_server
 from server.core import lines
+from server.core import puzzle_mistakes
+from server.core import puzzle_rating
 from server.core import puzzle_session
 from server.core import puzzles as puzzles_mod
+from server.web.app import create_app
 
 
 @pytest.fixture(autouse=True)
@@ -101,3 +106,89 @@ def test_multi_move_puzzle_can_be_solved_one_move_at_a_time():
     rest = " ".join(moves[i] for i in range(3, len(moves), 2))
     done = mcp_server.solve_puzzle(rest)
     assert done["correct"] and done["is_complete"]
+
+
+# --- the same rules on the board and in the terminal ------------------------------------------------
+
+@pytest.fixture(params=["board", "terminal"])
+def play(request):
+    """Play one move on the current puzzle, on the board or in the terminal."""
+    if request.param == "terminal":
+        return mcp_server.solve_puzzle
+    client = TestClient(create_app())
+    return lambda move: client.post(
+        "/api/puzzle/move", json={"id": puzzle_session.get_current().id, "uci": move}).json()
+
+
+def _start_two_move_puzzle():
+    """A curated puzzle with two moves to find. Returns (first, second, a wrong first move)."""
+    puzzle = next(p for p in puzzles_mod._baseline() if len(p["moves"]) == 4 and "mate" not in p["themes"])
+    puzzle_session.set_current(puzzles_mod.get_puzzle(puzzle["id"]))
+    _, first, _, second = puzzle["moves"]
+    board = chess.Board(puzzles_mod.position_fen(puzzle, 1))
+    return first, second, next(m.uci() for m in board.legal_moves if m.uci() != first)
+
+
+def test_solving_after_a_miss(play):
+    first, second, wrong = _start_two_move_puzzle()
+    miss = play(wrong)
+    assert miss["outcome"] == "failed" and miss["can_retry"]
+    rating = miss["rating"]
+    assert rating["rated"] and rating["rating_after"] < rating["rating_before"] == 1500
+    assert all(isinstance(rating[k], int) for k in ("rating_before", "rating_after", "delta"))
+    half = play(first)
+    assert half["correct"] and not half["is_complete"]
+    assert "outcome" not in half and "coach_facts" not in half  # the rest isn't given away
+    done = play(second)
+    assert done["outcome"] == "solved_after_miss" and done["rating"] is None
+    assert round(puzzle_rating.load_state()["rating"]) == rating["rating_after"]
+
+
+def test_a_hint_keeps_its_own_wording(play):
+    first, second, _ = _start_two_move_puzzle()
+    puzzle_session.get_current().hints_used = 1
+    play(first)
+    done = play(second)
+    assert done["outcome"] == "solved_with_hints" and not done["rating"]["rated"]
+
+
+def test_a_miss_outranks_a_hint(play):
+    first, second, wrong = _start_two_move_puzzle()
+    puzzle_session.get_current().hints_used = 1
+    play(wrong), play(first)
+    assert play(second)["outcome"] == "solved_after_miss"
+
+
+def test_an_own_game_puzzle(play, monkeypatch):
+    monkeypatch.setattr(lines, "engine_line", lambda fen, move=None, **k: {
+        "move": {"win_swing": 2.0 if move == "b1c3" else 30.0, "refutation_line_uci": ["d8h4"]}})
+    puzzle_session.set_current({"id": "g:white:1", "key": "g:white:1", "source": "your_games",
+                                "fen": chess.STARTING_FEN, "best_uci": "b1c3"})
+    miss = play("g2g4")
+    assert miss["outcome"] == "failed" and miss["can_retry"]
+    assert "b1c3" not in str({k: v for k, v in miss.items() if k != "coach_facts"})
+    done = play("b1c3")
+    assert done["outcome"] == "solved_after_miss"
+    state = puzzle_rating.load_state()
+    assert state["rating"] == 1500 and state["history"] == []
+    assert state["practiced"]["g:white:1"]["successes"] == 1
+
+
+def test_the_terminal_explains_a_wrong_own_game_answer(monkeypatch):
+    monkeypatch.setattr(lines, "engine_line", lambda *a, **k: {
+        "move": {"move_san": "g4", "win_swing": 30.0, "win_before": 52.0, "win_after": 22.0,
+                 "classification": "blunder", "better_move_san": "e4"}})
+    puzzle_session.set_current({"id": "g:white:1", "key": "g:white:1", "source": "your_games",
+                                "fen": chess.STARTING_FEN, "played_san": "f3"})
+    miss = mcp_server.solve_puzzle("g4")
+    assert "played f3" in miss["coach_facts"] and "try again" in miss["note"]
+
+
+def test_the_terminal_mixes_in_own_mistakes_like_the_board(monkeypatch):
+    own = {"id": "g:white:1", "key": "g:white:1", "source": "your_games", "fen": chess.STARTING_FEN}
+    monkeypatch.setattr(config, "find_stockfish", lambda: "/engine")
+    monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE", True)
+    monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE_PROB", 1.0)
+    monkeypatch.setattr(puzzle_mistakes, "next_mistake_puzzle", lambda state: dict(own))
+    assert mcp_server.next_puzzle()["source"] == "your_games"
+    assert mcp_server.next_puzzle(difficulty="harder")["source"] == "lichess"  # they are steering

@@ -1,6 +1,6 @@
 """Tests for the Anthropic Messages API backend (SDK mocked - never calls the real API).
 
-Also covers `claude_bridge` routing: with a key set it uses this client and never spawns `claude`,
+Also covers `ai_coach` routing: with a key set it uses this client and never spawns `claude`,
 and an explicit local/custom model URL still wins over the key.
 """
 from __future__ import annotations
@@ -9,8 +9,8 @@ import sys
 
 import pytest
 
-from server import claude_bridge, config
-from server.core import anthropic_api
+from server import ai_coach, config
+from server.core import ai, anthropic_api, claude_cli
 
 
 class _Block:
@@ -226,54 +226,53 @@ def test_empty_reply(sdk):
         anthropic_api.complete("q")
 
 
-# --- claude_bridge routing -----------------------------------------------------------------------
+# --- ai_coach routing -----------------------------------------------------------------------
 
 
 def test_backend_selection_precedence(monkeypatch):
     """Custom URL beats an API key; a key beats the CLI; neither means the CLI."""
     monkeypatch.setattr(config, "LOCAL_LLM_BASE_URL", "", raising=False)
+    monkeypatch.setattr(config, "CODEX_ENABLED", False, raising=False)
     monkeypatch.setattr(config, "ANTHROPIC_API_KEY", "", raising=False)
-    assert claude_bridge._byo_backend() is None
+    assert ai.current() is claude_cli
 
     monkeypatch.setattr(config, "ANTHROPIC_API_KEY", "sk-ant-x", raising=False)
-    assert claude_bridge._byo_backend() is anthropic_api
+    assert ai.current() is anthropic_api
 
     monkeypatch.setattr(config, "LOCAL_LLM_BASE_URL", "http://localhost:11434", raising=False)
-    assert claude_bridge._byo_backend() is claude_bridge.local_llm
+    assert ai.current() is ai_coach.local_llm
 
 
 def test_ask_routes_to_anthropic_and_never_spawns_claude(sdk, monkeypatch):
-    monkeypatch.setattr(claude_bridge, "_engine_facts", lambda *a, **k: None)
-    monkeypatch.setattr(claude_bridge, "_speed_context", lambda: None)
-    monkeypatch.setattr(claude_bridge, "_profile_facts", lambda: None)
+    monkeypatch.setattr(ai_coach, "_engine_facts", lambda *a, **k: None)
+    monkeypatch.setattr(ai_coach, "_profile_facts", lambda: None)
 
     def boom(*a, **k):
         raise AssertionError("spawned a subprocess while an Anthropic key was configured")
 
-    monkeypatch.setattr(claude_bridge.subprocess, "run", boom)
-    res = claude_bridge.ask("what now?", fen="8/8/8/8/8/8/8/K6k w - - 0 1")
+    monkeypatch.setattr(claude_cli.subprocess, "run", boom)
+    res = ai_coach.ask("what now?", fen="8/8/8/8/8/8/8/K6k w - - 0 1")
     assert res["answer"] == "Nf3 keeps the pawn."
     assert res["session_id"]
 
 
 def test_coach_routes_to_anthropic(sdk, monkeypatch):
-    monkeypatch.setattr(claude_bridge, "_profile_facts", lambda: None)
-    monkeypatch.setattr(claude_bridge, "_game_facts", lambda sess: "FACTS")
+    monkeypatch.setattr(ai_coach, "_profile_facts", lambda: None)
+    monkeypatch.setattr(ai_coach, "_game_facts", lambda sess: "FACTS")
 
     def boom(*a, **k):
         raise AssertionError("spawned a subprocess while an Anthropic key was configured")
 
-    monkeypatch.setattr(claude_bridge.subprocess, "run", boom)
-    assert claude_bridge.coach_summary_ai(object()) == "Nf3 keeps the pawn."
+    monkeypatch.setattr(claude_cli.subprocess, "run", boom)
+    assert ai_coach.coach_summary_ai(object()) == "Nf3 keeps the pawn."
 
 
 def test_anthropic_error_becomes_chat_error(sdk, monkeypatch):
-    monkeypatch.setattr(claude_bridge, "_engine_facts", lambda *a, **k: None)
-    monkeypatch.setattr(claude_bridge, "_speed_context", lambda: None)
-    monkeypatch.setattr(claude_bridge, "_profile_facts", lambda: None)
+    monkeypatch.setattr(ai_coach, "_engine_facts", lambda *a, **k: None)
+    monkeypatch.setattr(ai_coach, "_profile_facts", lambda: None)
     sdk["response"] = _FakeErrors.AuthenticationError()
-    with pytest.raises(claude_bridge.ChatError, match="rejected that API key"):
-        claude_bridge.ask("q", fen="8/8/8/8/8/8/8/K6k w - - 0 1")
+    with pytest.raises(ai.ChatError, match="rejected that API key"):
+        ai_coach.ask("q", fen="8/8/8/8/8/8/8/K6k w - - 0 1")
 
 
 def test_puzzle_coach_routes_to_anthropic(sdk, monkeypatch):
@@ -282,14 +281,13 @@ def test_puzzle_coach_routes_to_anthropic(sdk, monkeypatch):
     def boom(*a, **k):
         raise AssertionError("spawned a subprocess while an Anthropic key was configured")
 
-    monkeypatch.setattr(claude_bridge.subprocess, "run", boom)
-    answer, session_id = claude_bridge._run_puzzle_coach("explain this puzzle", 60)
-    assert answer == "Nf3 keeps the pawn."
-    # `claude -p` returns a resumable conversation id; the direct-HTTP backends don't.
-    assert session_id is None
+    monkeypatch.setattr(claude_cli.subprocess, "run", boom)
+    res = ai_coach.explain_puzzle({}, "failed")
+    assert res["answer"] == "Nf3 keeps the pawn."
+    assert res["session_id"]  # so follow-up questions remember the explanation
 
 
 def test_puzzle_coach_surfaces_backend_errors(sdk):
     sdk["response"] = _FakeErrors.RateLimitError()
-    with pytest.raises(claude_bridge.ChatError, match="rate-limiting"):
-        claude_bridge._run_puzzle_coach("explain this puzzle", 60)
+    with pytest.raises(ai.ChatError, match="rate-limiting"):
+        ai_coach.explain_puzzle({}, "failed")

@@ -25,7 +25,7 @@ from server.web.routes_updates import router as updates_router
 
 
 # Force a JavaScript MIME type for .js/.mjs regardless of the host's mimetypes registry. The board
-# loads `main.js` as an ES module (`<script type="module">`) and that module imports the vendored
+# loads `main.js` as an ES module (`<script type="module">`), and its modules import the vendored
 # chessground/chess.js from `/vendor/*.min.js`; browsers REFUSE a module script unless it's served
 # with a JS MIME. On Windows, `mimetypes.guess_type` reads the registry, where some installed apps
 # map `.js` -> `text/plain`, which would break the offline board ("Failed to load module script").
@@ -114,7 +114,7 @@ class _NoCacheStaticFiles(StaticFiles):
     """Serve the no-build frontend with `Cache-Control: no-cache` so browsers always REVALIDATE.
 
     Plain `StaticFiles` emits an ETag/Last-Modified but no Cache-Control, so a browser may serve a
-    stale `main.js`/`styles.css` from heuristic cache without checking — meaning a JS/CSS edit
+    stale `main.js`/`base.css` from heuristic cache without checking — meaning a JS/CSS edit
     silently doesn't take effect until a hard refresh. `no-cache` (not `no-store`) keeps the cache
     but forces revalidation: an unchanged file still returns a cheap 304, an edited one is refetched.
     """

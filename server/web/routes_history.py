@@ -17,8 +17,7 @@ from pydantic import BaseModel
 
 from server import config
 from server.core import chesscom
-from server.core import game_analysis
-from server.core import history, library
+from server.core import history, identity, library
 from server.core import lichess
 from server.core import multipgn
 from server.web import jobs
@@ -31,6 +30,7 @@ class AnalyzeBody(BaseModel):
     saved: bool = False
     pgn: str
     player: str = "auto"
+    opening: tuple[str, int] | None = None  # the page that asks, and the number of its request
 
 
 class SyncBody(BaseModel):
@@ -42,6 +42,7 @@ class AnalyzeBatchBody(BaseModel):
     pgn: str
     player: str = "auto"
     username: str = ""  # the uploader's handle; blank -> auto-detect (handle common to all games)
+    opening: tuple[str, int] | None = None  # as in AnalyzeBody
 
 
 def _side_for(headers: dict, self_handle: str | None, player: str) -> str:
@@ -55,7 +56,7 @@ def _side_for(headers: dict, self_handle: str | None, player: str) -> str:
             return "black"
     if (player or "").lower() in ("white", "black"):
         return player.lower()
-    return game_analysis.resolve_player(headers, "auto")
+    return identity.resolve_player(headers, "auto")
 
 
 @router.get("/history")
@@ -66,7 +67,7 @@ def get_history() -> dict:
     for row in rows:
         if row["state"] != "reviewed" and row["library_id"] in active:
             row["state"] = "queued"
-    return {"player_id": history.my_player_id(), "games": rows, "pending": len(active)}
+    return {"player_id": identity.my_player_id(), "games": rows, "pending": len(active)}
 
 
 @router.get("/insights")
@@ -150,35 +151,32 @@ def post_analyze(body: AnalyzeBody) -> JSONResponse:
     if not (body.pgn or "").strip():
         return JSONResponse({"error": "No PGN provided."}, status_code=400)
     library.save([(body.pgn, "", body.player or "auto")], body.source)
-    return JSONResponse(jobs.start(body.pgn, player=body.player or "auto", saved=body.saved))
+    return JSONResponse(jobs.start(body.pgn, player=body.player or "auto", saved=body.saved, opening=body.opening))
 
 
 @router.post("/analyze-batch")
 def post_analyze_batch(body: AnalyzeBatchBody) -> JSONResponse:
-    """Analyse a multi-game PGN (e.g. a Chess.com export) in the background, recording each game so
-    the whole upload appears in "My games". Returns immediately with the game count + the first
-    game (so the board can show it while the rest run)."""
+    """Save every game of a PGN file (e.g. a Chess.com export), open the first and queue the rest.
+    Returns the board's status and the first game."""
     games = multipgn.split_pgn(body.pgn or "")
     if not games:
         return JSONResponse({"error": "No valid games found in that PGN."}, status_code=400)
 
     prefer = [config.USERNAME] + [a for _, a in config.USERNAME_ALIASES]
     self_handle = (body.username or "").strip() or multipgn.detect_self_handle(games, prefer=prefer)
-    first_headers = multipgn.headers_of(games[0])
-    platform = history._platform_from_headers(first_headers)
+    platform = identity.platform_of(multipgn.headers_of(games[0]))
     sides = [_side_for(multipgn.headers_of(g), self_handle, body.player) for g in games]
 
+    if self_handle and config.HISTORY_ENABLED:
+        try:
+            identity.ensure_self_alias(self_handle, platform)  # before any of the games is recorded
+        except Exception:  # noqa: BLE001 - a full disk must not stop the upload
+            pass
     library.save([(pgn, "", side) for pgn, side in zip(games, sides)], "pgn")
-    jobs.start_batch(games, sides, self_handle=self_handle, platform=platform)
-    return JSONResponse(
-        {
-            "status": "pending",
-            "total_games": len(games),
-            "first_pgn": games[0],
-            "first_side": sides[0],
-            "self_handle": self_handle,
-        }
-    )
+    # A reimport keeps the review it has, whatever its depth.
+    status = jobs.start(games[0], sides[0], saved=True, rest=list(zip(games, sides))[1:],
+                        opening=body.opening)
+    return JSONResponse({**status, "first_pgn": games[0], "first_side": sides[0]})
 
 
 @router.get("/analysis-status")

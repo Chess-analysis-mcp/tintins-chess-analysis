@@ -50,6 +50,7 @@ def test_macho_arch_universal_and_unknown(tmp_path):
 def test_report_flags_intel_on_apple_silicon(tmp_path, monkeypatch):
     intel = tmp_path / "stockfish"
     intel.write_bytes(_thin_macho(_CPU_X86_64))
+    intel.chmod(0o755)
     monkeypatch.setattr(config, "is_apple_silicon", lambda: True)
     rep = config.stockfish_arch_report(str(intel))
     assert rep["suboptimal"] is True and rep["can_fix"] is True

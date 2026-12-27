@@ -1,0 +1,203 @@
+/* Puzzles and Storm: the rail beside the board, and the feedback drawn over it. body.puzzle-mode
+   swaps the analysis layout for them. */
+body.puzzle-mode :is(#evalbar, .player-line, .board-actions, .side-col, #history-col, #history-toggle) { display: none; }
+.puzzle-rail { max-width: 620px; gap: 15px; }
+#pz-solve, #pz-storm { display: flex; flex-direction: column; gap: 14px; }
+
+/* --- feedback over the board. The overlay sits on the board itself (there is no evaluation bar here)
+   and never eats clicks meant for it. puzzle-effects.js places everything in it. --- */
+.board-overlay {
+  position: absolute; top: 0; left: 0; z-index: 5; display: none;
+  width: var(--board-size); height: var(--board-size); pointer-events: none;
+}
+body.puzzle-mode .board-overlay { display: block; }
+/* A soft highlight that eases in and away, without scaling, so it sits flush on the square. */
+.sq-blink { position: absolute; width: 12.5%; height: 12.5%; border-radius: 4px; pointer-events: none; }
+.sq-blink.ok   { box-shadow: inset 0 0 0 9999px rgba(98, 153, 36, 0.5); animation: sq-solve 0.7s ease-out 1; }
+.sq-blink.part { box-shadow: inset 0 0 0 9999px rgba(224, 128, 0, 0.5); animation: sq-solve 0.7s ease-out 1; }
+.sq-blink.bad  { box-shadow: inset 0 0 0 9999px rgba(211, 51, 51, 0.55); animation: sq-flash 0.5s ease-in-out 1; }
+@keyframes sq-flash { 0% { opacity: 0; } 25% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes sq-solve { 0% { opacity: 0; } 16% { opacity: 1; } 55% { opacity: 0.85; } 100% { opacity: 0; } }
+/* An expanding ripple ring on a solve: grows out from the square centre and fades. */
+.sq-ring {
+  position: absolute; width: 12.5%; height: 12.5%; border-radius: 7px; pointer-events: none;
+  animation: sq-ripple 0.65s cubic-bezier(0.22, 1, 0.36, 1) 1;
+}
+.sq-ring.ok   { border: 2.5px solid rgba(98, 153, 36, 0.9); }
+.sq-ring.part { border: 2.5px solid rgba(224, 128, 0, 0.9); }
+@keyframes sq-ripple {
+  0%   { opacity: 0.85; transform: scale(0.8); }
+  100% { opacity: 0;    transform: scale(1.7); }
+}
+/* Confetti off the solved piece. JS sets each particle's place, colour, size and --dx/--dy/--rot flight. */
+.confetti {
+  position: absolute; border-radius: 1px; pointer-events: none; opacity: 0;
+  will-change: transform, opacity; animation: confetti-fly 0.8s ease-out forwards;
+}
+@keyframes confetti-fly {
+  0%   { opacity: 1; transform: translate(-50%, -50%) rotate(0deg) scale(1); }
+  70%  { opacity: 1; }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) rotate(var(--rot)) scale(0.7); }
+}
+/* A brief shake of the board for a wrong move. */
+#board.shake { animation: pz-shake 0.36s ease-in-out 1; }
+@keyframes pz-shake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-6px); }
+  40% { transform: translateX(5px); }
+  60% { transform: translateX(-3px); }
+  80% { transform: translateX(2px); }
+}
+
+/* --- stepping through a solution, below the board --- */
+.pz-review-nav { display: flex; align-items: center; justify-content: center; gap: 10px; max-width: var(--col-width); margin-top: 10px; }
+.pz-review-nav button {
+  display: inline-flex; align-items: center; justify-content: center; width: 46px; height: 34px;
+  padding: 0 0 2px; /* the ‹ › glyphs sit a hair high in most fonts */
+  background: transparent; color: var(--muted); border: 1px solid var(--panel2); border-radius: 7px;
+  font-size: 22px; line-height: 1; transition: color 0.12s, border-color 0.12s, background 0.12s;
+}
+.pz-review-nav button:hover:not(:disabled) { color: var(--text); border-color: var(--puzzle-accent); background: var(--panel2); }
+.pz-review-nav button:disabled { opacity: 0.35; }
+.pz-review-label { min-width: 150px; text-align: center; font-size: 13px; color: var(--muted); }
+
+/* --- rating and streaks --- */
+.pz-stats { display: flex; align-items: center; justify-content: space-between; color: var(--muted); font-size: 14px; }
+.pz-rating { font-weight: 600; color: var(--text); }
+.pz-stats-right { display: inline-flex; align-items: center; gap: 10px; }
+.pz-daily { display: inline-flex; align-items: center; gap: 3px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.pz-daily.hot { color: var(--mistake); }
+.pz-daily b { color: var(--text); font-weight: 600; }
+.pz-streak { display: inline-flex; align-items: center; gap: 5px; }
+.pz-streak-n { margin-left: 4px; color: var(--muted); font-size: 13px; }
+.pz-pip { display: inline-block; width: 11px; height: 11px; border-radius: 50%; }
+.pz-pip.ok { background: var(--accent); }
+.pz-pip.bad { background: var(--blunder); }
+
+/* --- choosing what to train --- */
+.pz-mode-seg, .pz-source {
+  display: flex; align-self: flex-start; width: 100%; padding: 4px;
+  border: 1px solid var(--panel2); border-radius: 12px; overflow: hidden; background: #111318;
+}
+.pz-mode-btn, .pz-src-seg { flex: 1; padding: 9px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-size: 13px; }
+.pz-mode-btn { font-weight: 600; }
+.pz-mode-btn.active { background: var(--puzzle-accent); color: #fff; }
+.pz-src-seg.active { background: #343943; color: #fff; }
+.pz-src-seg:disabled { opacity: 0.5; cursor: not-allowed; }
+.pz-controls { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.pz-weakness { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; cursor: pointer; }
+.pz-diff { display: inline-flex; gap: 8px; }
+.pz-ghosts { display: flex; flex-wrap: wrap; gap: 10px; }
+.pz-ghost {
+  flex: 1; padding: 7px 14px; border: 1px solid var(--edge); border-radius: 7px;
+  background: #14161a; color: var(--text); font-size: 13px; white-space: nowrap;
+}
+
+/* --- the puzzle --- */
+.pz-card { padding: 18px; background: #252930; border: 1px solid var(--edge); border-left-width: 4px; border-radius: 14px; }
+.pz-prompt-line { font-size: clamp(20px, 2.4vh, 30px); font-weight: 700; }
+.pz-prompt-sub { margin-top: 4px; color: var(--muted); font-size: 15px; }
+/* From one of the user's games: amber, to read as personal. */
+.pz-source-badge {
+  align-self: flex-start; padding: 10px; border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--puzzle-partial) 45%, transparent);
+  background: #332e22; color: var(--puzzle-partial); font-size: 12px; font-weight: 600;
+}
+.pz-source-badge:not([hidden]) ~ .pz-card { border-color: var(--puzzle-partial); }
+.pz-status { color: var(--muted); font-size: 13px; min-height: 18px; }
+
+/* --- how it went, and the coach on it --- */
+.pz-result { display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; background: var(--panel); border-radius: 14px; }
+.pz-verdict { font-size: 19px; font-weight: 700; }
+.pz-verdict.ok { color: var(--best); }
+.pz-verdict.part { color: var(--mistake); } /* orange: solved after a miss (still a win, not a failure) */
+.pz-verdict.bad { color: var(--blunder); }
+.pz-theme { color: var(--muted); font-size: 14px; }
+.pz-theme b { color: var(--text); }
+.pz-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.pz-explain, .pz-next { border: 0; border-radius: 7px; padding: 9px 14px; font-size: 14px; font-weight: 600; }
+.pz-explain { background: var(--panel2); color: var(--text); }
+.pz-explain:hover { background: #3d3a35; }
+.pz-next { background: var(--puzzle-accent); color: #fff; }
+.pz-next:hover { filter: brightness(1.08); }
+.pz-replay { align-self: center; color: var(--puzzle-partial); font-size: 13px; text-decoration: none; }
+.pz-replay:hover { text-decoration: underline; }
+.pz-explain-out { padding-top: 10px; border-top: 1px solid var(--panel2); font-size: 14px; line-height: 1.5; }
+.pz-explain-out p { margin: 0 0 8px; }
+.pz-chat { margin-top: 10px; border-top: 1px solid var(--panel2); padding-top: 10px; }
+#pz-chat-messages { max-height: 240px; margin-bottom: 8px; }
+#pz-chat-input { padding: 8px 11px; border: 1px solid #4a4636; border-radius: 6px; background: #1d1b16; color: var(--text); font-size: 13.5px; }
+#pz-chat-input:focus { border-color: var(--accent); }
+#pz-chat-send { padding: 7px 13px; border-radius: 6px; background: var(--accent); font-size: 15px; }
+
+/* --- progress and weakest themes: a quiet line each, until pressed --- */
+.pz-progress { padding-top: 10px; border-top: 1px solid var(--edge); border-radius: 14px; }
+.pz-statcard { padding-top: 10px; border-top: 1px solid var(--panel2); }
+#pz-solve.storm-review > :is(.pz-progress, .pz-statcard) { display: none; } /* they aren't about this run */
+.pz-progress-head, .pz-statcard-toggle {
+  padding: 0; background: none; border: 0; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em;
+}
+.pz-progress-head { display: flex; justify-content: space-between; align-items: center; width: 100%; }
+.pz-statcard-toggle:hover { color: var(--text); }
+.pz-progress-title b { color: var(--text); font-weight: 700; margin-left: 4px; }
+.pz-progress-caret { transition: transform 0.15s ease; }
+.pz-progress.open .pz-progress-caret { transform: rotate(90deg); }
+.pz-progress-body { display: none; margin-top: 8px; }
+.pz-progress.open .pz-progress-body { display: block; }
+.pz-progress-sub { margin-bottom: 6px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
+.pz-progress-net.up { color: var(--accent); }
+.pz-progress-net.down { color: var(--blunder); }
+.pz-progress-net.flat { color: var(--muted); }
+.pz-curve { display: block; width: 100%; height: 48px; border-radius: 4px; }
+.pz-statcard-caret { font-size: 10px; }
+.pz-statcard-body { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.pz-weak-theme { background: var(--panel2); border-radius: 6px; padding: 3px 8px; font-size: 12px; color: var(--muted); }
+.pz-weak-theme b { color: var(--text); }
+
+/* --- Storm --- */
+#pz-storm { align-items: center; padding: 6px 0; text-align: center; }
+.pz-storm-clock { position: relative; font-size: 46px; font-weight: 700; line-height: 1; letter-spacing: 1px; }
+.pz-storm-clock.low { color: var(--blunder); animation: pz-clock-pulse 1s ease-in-out infinite; }
+@keyframes pz-clock-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
+.pz-storm-bonus {
+  position: absolute; top: -6px; right: -44px; color: var(--accent); font-size: 16px; font-weight: 700;
+  animation: pz-bonus-float 0.9s ease-out forwards;
+}
+@keyframes pz-bonus-float { 0% { opacity: 0; transform: translateY(6px); } 25% { opacity: 1; } 100% { opacity: 0; transform: translateY(-16px); } }
+.pz-storm-line { display: flex; align-items: center; gap: 12px; font-size: 15px; color: var(--muted); }
+.pz-storm-score b { color: var(--text); font-size: 20px; }
+.pz-storm-combo { color: var(--puzzle-partial); font-weight: 600; }
+.pz-storm-side { display: flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 600; }
+.pz-storm-side-dot { width: 12px; height: 12px; border-radius: 50%; border: 1px solid var(--muted); }
+.pz-storm-side-dot.w { background: #f0f0f0; }
+.pz-storm-side-dot.b { background: #222; }
+.pz-storm-results { display: flex; flex-wrap: wrap; gap: 4px; justify-content: center; max-width: 220px; min-height: 8px; }
+.pz-storm-msg { font-size: 13px; color: var(--muted); line-height: 1.45; max-width: 260px; }
+.pz-storm-nh { color: var(--accent); font-weight: 700; }
+.pz-storm-bests { font-size: 12px; color: var(--muted); }
+.pz-storm-bests b { color: var(--text); }
+#pz-storm-start { padding: 9px 22px; }
+/* The puzzles of a finished run, each opened in the result card above. */
+.pz-storm-review { display: flex; flex-direction: column; gap: 8px; width: 100%; max-width: 300px; margin-top: 4px; padding-top: 12px; text-align: left; }
+.pz-storm-review-head { font-size: 13px; font-weight: 600; color: var(--muted); text-align: center; }
+#pz-storm-summary-btn { align-self: center; }
+#pz-storm-summary-out { font-size: 13px; }
+.pz-storm-review-list { display: flex; flex-direction: column; gap: 4px; max-height: 240px; overflow-y: auto; }
+.pz-storm-review-row {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 9px; text-align: left;
+  border: 0; border-left: 3px solid; border-radius: 6px; background: var(--panel2); color: var(--text); font-size: 13px;
+}
+.pz-storm-review-row:hover { background: #3d3a35; }
+.pz-storm-review-row.ok { border-left-color: var(--accent); }
+.pz-storm-review-row.bad { border-left-color: var(--blunder); }
+.pz-rr-mark { font-weight: 700; width: 12px; }
+.pz-storm-review-row.ok .pz-rr-mark { color: var(--accent); }
+.pz-storm-review-row.bad .pz-rr-mark { color: var(--blunder); }
+.pz-rr-theme { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pz-rr-rating { color: var(--muted); font-size: 12px; }
+
+@media (max-width: 900px) {
+  .puzzle-rail, #pz-solve { gap: 9px; }
+  /* Nothing to step through: no empty row between the board and the puzzle. */
+  .pz-review-nav:has(button:disabled + #pz-review-label + button:disabled) { display: none; }
+}

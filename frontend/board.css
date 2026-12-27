@@ -1,0 +1,145 @@
+/* The board and what sits right beside it: its size, the drag handle, the evaluation bar, the players
+   and the badge on a move. Overrides of chessground's own look are here too. */
+
+/* --- size ---
+   --bar is the evaluation bar plus its gap. --max-board is the size the board gets by itself;
+   --board-user is the one chosen with the drag handle (board-size.js). */
+:root {
+  --bar: 32px;
+  --work-h: calc(100dvh - var(--header-h) - 28px);
+  --library: clamp(312px, 22vw, 535px);
+  --max-board: min(calc(var(--work-h) - 88px), calc(100vw - var(--library) - 2 * var(--pad) - 2 * var(--gap) - var(--bar) - 418px));
+  /* How far the drag handle can go: the panels beside the board keep a usable width. */
+  --limit-board: min(calc(var(--work-h) - 88px), calc(100vw - var(--library) - 2 * var(--pad) - 2 * var(--gap) - var(--bar) - 330px));
+}
+body {
+  --board-size: min(var(--board-user,var(--max-board)),var(--limit-board));
+  --col-width: calc(var(--board-size) + var(--bar));
+}
+@supports (width:round(down, 9px, 8px)) {
+  body { --board-size: round(down,min(var(--board-user,var(--max-board)),var(--limit-board)),8px); }
+}
+body.history-hidden, body.puzzle-mode {
+  --max-board: min(calc(var(--work-h) - 88px), 57vw);
+  --limit-board: min(calc(var(--work-h) - 88px), calc(100vw - 2 * var(--pad) - var(--gap) - var(--bar) - 330px));
+}
+body.puzzle-mode { --bar: 0px; }
+@media (max-width: 1400px) {
+  body {
+    --max-board: min(calc(var(--work-h) - 88px), 56vw);
+    --limit-board: min(calc(var(--work-h) - 88px), calc(100vw - 2 * var(--pad) - var(--gap) - var(--bar) - 330px));
+  }
+}
+@media (min-width: 901px) and (max-width: 1110px) {
+  body, body.history-hidden { --max-board: min(calc(var(--work-h) - 88px), 50vw); }
+}
+@media (max-width: 900px) {
+  body { --bar: 26px; --board-size: min(calc(100vw - 20px - var(--bar)), 65dvh, 640px); }
+}
+
+/* --- the column: pinned, so the board stays in view while the analysis beside it scrolls --- */
+.board-col {
+  position: sticky; top: calc(var(--header-h) + 10px);
+  display: flex; flex-direction: column; flex: 0 0 auto; gap: 6px; width: var(--col-width);
+}
+.board-wrap { position: relative; display: flex; gap: 9px; width: var(--col-width); }
+#board { width: var(--board-size); height: var(--board-size); flex: none; overflow: hidden; border-radius: 12px; }
+
+/* --- chessground --- */
+.cg-wrap cg-board {
+  background: conic-gradient(#7e9a61 25%,#edf0d2 0 50%,#7e9a61 0 75%,#edf0d2 0) 0 0 / 25% 25%;
+  border-radius: inherit;
+}
+.cg-wrap coords { font-size: clamp(10px, 1vw, 15px); font-weight: 700; }
+.cg-wrap coords.ranks { left: 3px; top: 2px; width: auto; }
+.cg-wrap coords.files { left: 0; bottom: 2px; height: auto; text-transform: lowercase; }
+.cg-wrap coords coord { flex: 1 1 0; transform: none; line-height: 1; }
+.cg-wrap coords.files coord { text-align: right; padding-right: 3px; }
+.cg-wrap coords.black coord:nth-child(odd) { color: #536d39; }
+.cg-wrap coords.black coord:nth-child(even) { color: #fff; }
+#board coords:not(.black) coord:nth-child(odd) { color: #fff; }
+#board coords:not(.black) coord:nth-child(even) { color: #536d39; }
+.cg-wrap cg-board square.last-move { background: #f6d64083; }
+.cg-wrap cg-board square.selected { background: #fadd3ab5; }
+.cg-wrap cg-board piece.anim { transition: none; }
+
+/* --- drag handle in the gap beside the board. position:fixed, so it stays beside the pinned board
+   while you scroll; board-size.js places it and does the dragging. --- */
+.col-resizer {
+  position: fixed; top: var(--header-h); left: calc(26px + var(--col-width)); z-index: 40;
+  display: flex; align-items: center; justify-content: center;
+  width: 14px; height: calc(100vh - var(--header-h) - 12px);
+  cursor: col-resize; user-select: none;
+  touch-action: none; /* we drive the drag with pointer events */
+}
+/* Beside a puzzle it spans just the board, so the grip lines up with the board's centre. */
+body.puzzle-mode .col-resizer { top: calc(var(--header-h) + 20px); height: var(--board-size); }
+.col-resizer:focus-visible { outline: none; }
+.grip {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  width: 7px; height: 48px; border: 1px solid #000; border-radius: 6px; background: var(--panel2);
+  transition: background 0.15s ease;
+}
+.grip span { width: 2px; height: 2px; border-radius: 50%; background: var(--muted); }
+.col-resizer:is(:hover, :focus-visible, .dragging) .grip { background: var(--accent); }
+.col-resizer:is(:hover, :focus-visible, .dragging) .grip span { background: #fff; }
+
+/* --- evaluation bar (its colours and height come from review-screen.js) --- */
+#evalbar {
+  position: relative; flex: none; width: calc(var(--bar) - 9px); height: var(--board-size);
+  border-radius: 8px; overflow: hidden; background: #31343a;
+}
+#evalbar::after { content: ""; position: absolute; top: 50%; width: 100%; height: 2px; background: #86899495; }
+#evalbar-fill {
+  position: absolute; bottom: 0; left: 0; right: 0; height: 50%; background: #f2f3f5; transition: height .32s ease;
+}
+/* The score, or a Lichess-style "M5", at the winning side's end of the bar. */
+#evalbar-mate {
+  position: absolute; left: 0; right: 0; display: none; padding: 5px 0; pointer-events: none;
+  text-align: center; font-size: 10px; font-weight: 800; line-height: 1; letter-spacing: -0.3px;
+}
+#evalbar-mate.show { display: block; }
+#evalbar-mate.bottom { bottom: 0; }
+#evalbar-mate.top { top: 0; }
+
+/* --- the players --- */
+.player-line {
+  display: flex; gap: 9px; align-items: center; height: 38px;
+  padding-left: var(--bar); font-size: clamp(14px, 1.05vw, 19px);
+}
+#player-top { padding-right: 41px; }
+.side-dot { width: 16px; height: 16px; border-radius: 5px; background: #f5f6f7; flex: none; }
+.side-dot.black { background: #292c33; border: 2px solid #747b86; }
+.side-score { color: var(--muted); font-size: .86em; }
+.you { font-size: 10px; font-weight: 750; color: #84c3ff; background: #133053; border-radius: 5px; padding: 2px 6px; text-transform: uppercase; }
+.you.reviewing { color: #c9ced8; background: #2b2f37; }
+.clock { margin-left: auto; padding: 3px 12px; border-radius: 7px; background: #23262c; font-weight: 650; letter-spacing: .5px; color: #c4c9d1; }
+.clock:empty { display: none; }
+.clock.turn { color: #14171c; background: #eef0f4; }
+.board-actions { position: absolute; top: 2px; right: 0; }
+#board-flip { border: 1px solid var(--edge); padding: 7px; border-radius: 8px; background: #1a1d24; color: #d3dae2; }
+#board-flip:hover { background: var(--panel2); }
+
+/* --- the badge on the square a move went to --- */
+.move-badge-layer { display: block; position: absolute; inset: 0 0 0 var(--bar); pointer-events: none; z-index: 15; }
+.move-badge { position: absolute; width: 12.5%; height: 12.5%; color: var(--class-color, var(--muted)); }
+.move-badge::before { content: ""; position: absolute; inset: 0; background: currentColor; opacity: .19; }
+.move-badge span {
+  position: absolute; right: 2px; top: 2px; display: grid; place-items: center;
+  width: clamp(18px, calc(var(--board-size) * .039), 42px); aspect-ratio: 1;
+  border-radius: 50%; background: currentColor; box-shadow: 0 2px 4px #0005;
+  animation: badge-in .22s ease-out;
+}
+.move-badge.brilliant span { box-shadow: 0 0 0 2px #bcfff9, 0 2px 6px #0005; }
+.move-badge b { color: #fff; font-size: clamp(11px, calc(var(--board-size) * .022), 24px); }
+@keyframes badge-in { from { transform: scale(.7); opacity: 0; } }
+
+@media (max-width: 900px) {
+  .board-col { position: relative; top: 0; gap: 4px; }
+  #board { border-radius: 8px; }
+  .cg-wrap coords { font-size: 10px; }
+  .col-resizer { display: none; }
+  .player-line { height: 32px; }
+  #player-top { padding-right: 34px; }
+  #board-flip { padding: 4px; }
+}

@@ -1,5 +1,5 @@
 /* Chess Review landing page styles.
-   Theme mirrors the app (frontend/styles.css) so the site and the tool feel like one product. */
+   Theme mirrors the app (frontend/base.css) so the site and the tool feel like one product. */
 
 :root {
   --bg: #161512;

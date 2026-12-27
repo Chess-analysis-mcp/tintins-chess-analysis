@@ -31,10 +31,6 @@ class PuzzleProgress:
     def id(self) -> str:
         return self.puzzle.get("id", "")
 
-    @property
-    def first_try(self) -> bool:
-        return self.attempts == 0 and self.hints_used == 0
-
 
 _CURRENT: Optional[PuzzleProgress] = None
 

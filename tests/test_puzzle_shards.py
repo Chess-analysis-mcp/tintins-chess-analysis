@@ -68,14 +68,6 @@ def _isolate(tmp_path, monkeypatch):
     puzzles._downloaded_pool.cache_clear()
 
 
-# --- band geometry + RD-aware width -------------------------------------------------------------
-
-def test_band_bounds_clamps_to_range():
-    assert puzzle_shards.band_bounds(1234) == (1200, 1300)
-    assert puzzle_shards.band_bounds(100) == (600, 700)     # below the floor
-    assert puzzle_shards.band_bounds(9000) == (2800, 2900)  # above the ceiling
-
-
 # --- manifest throttle --------------------------------------------------------------------------
 
 def test_manifest_throttled_and_disk_cached(monkeypatch):

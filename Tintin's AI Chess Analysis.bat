@@ -71,6 +71,7 @@ REM NOT stop at its username prompt (that would hang first-run - the server woul
 REM username is collected on the app's first-run screen instead.
 set "CHESS_NONINTERACTIVE=1"
 powershell -ExecutionPolicy Bypass -File install.ps1
+if errorlevel 1 goto install_failed
 set "CHESS_NONINTERACTIVE="
 set "PATH=%USERPROFILE%\.local\bin;%PATH%"
 
@@ -85,17 +86,31 @@ REM --- staged-update apply (called via "call :apply_update"; git pull or source
 :apply_update
 echo Applying a staged update...
 if not exist ".git" goto apply_zip
-where git >nul 2>&1 && goto apply_git
-echo   Git isn't installed, so updating by download instead - install Git from
-echo   https://git-scm.com/downloads for faster updates.
-goto apply_zip
-:apply_git
-git stash --include-untracked -q 2>nul
-git pull --ff-only -q 2>nul
-git stash pop -q 2>nul
+where git >nul 2>&1 || goto apply_nogit
+set "OLD_STASH=none"
+for /f %%s in ('git rev-parse -q --verify refs/stash 2^>nul') do set "OLD_STASH=%%s"
+git stash --include-untracked -q 2>nul & git pull --ff-only -q 2>nul & goto apply_pulled
+REM Those are one line because cmd reads this file by position and the pull can replace it: only a
+REM goto finds its place again. The launchers up to 2.4.0 resume in this comment after their pull,
+REM so keep it here (tests/test_launchers.py checks the position).
+:apply_pulled
+REM Put back what this run set aside, never an older stash. If it conflicts with the update, git keeps
+REM the stash; drop the half-merged files so the app still starts.
+set "NEW_STASH=none"
+for /f %%s in ('git rev-parse -q --verify refs/stash 2^>nul') do set "NEW_STASH=%%s"
+if "%NEW_STASH%"=="%OLD_STASH%" goto apply_restored
+git stash pop -q >nul 2>&1 && goto apply_restored
+REM Not set: an older launcher ran the stash, so it isn't known to have saved everything.
+if not defined OLD_STASH goto apply_restored
+git reset --hard -q
+echo   Your own changes to the app's files conflict with this update. They are saved: run "git stash list".
+:apply_restored
 uv sync >nul 2>&1
 set "RELAUNCH=1"
 goto apply_done
+:apply_nogit
+echo   Git isn't installed, so updating by download instead - install Git from
+echo   https://git-scm.com/downloads for faster updates.
 :apply_zip
 REM The download updater never touches the launcher scripts, so no re-launch is needed here.
 where uv >nul 2>&1 || goto apply_nouv
@@ -108,3 +123,8 @@ echo   Download the latest version from the Releases page instead.
 :apply_done
 del ".update-requested" >nul 2>&1
 goto :eof
+
+REM Setup failed: keep the window open so its message can be read, and don't start a broken app.
+:install_failed
+pause
+exit /b 1

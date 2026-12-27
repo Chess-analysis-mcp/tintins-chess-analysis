@@ -117,9 +117,10 @@ fi
 # Copy the splash into a writable scratch dir so the installer can drop a sibling progress.js beside
 # it — the splash re-loads that file (as a <script>) to advance a real progress bar during the slow
 # first-run install. A failed copy just opens the in-place splash (spinner only, no bar; no regression).
+# The address goes into the copy too, because macOS can drop the #... part when it opens a file.
 SPLASH_DIR="${TMPDIR:-/tmp}/tintin-chess-splash"
 SPLASH="file://${PWD// /%20}/frontend/loading.html#${HOST}:${PORT}"
-if mkdir -p "$SPLASH_DIR" 2>/dev/null && cp "frontend/loading.html" "$SPLASH_DIR/loading.html" 2>/dev/null; then
+if mkdir -p "$SPLASH_DIR" 2>/dev/null && sed "s|127.0.0.1:8765|${HOST}:${PORT}|" "frontend/loading.html" 2>/dev/null > "$SPLASH_DIR/loading.html"; then
   : > "$SPLASH_DIR/progress.js" 2>/dev/null || true   # clear any stale progress from a prior run
   export CHESS_INSTALL_PROGRESS="$SPLASH_DIR/progress.js"
   SPLASH="file://${SPLASH_DIR// /%20}/loading.html#${HOST}:${PORT}"
@@ -135,9 +136,15 @@ if [ -z "$RELAUNCHED" ] && [ -f ".update-requested" ]; then
   echo "Applying a staged update…"
   RELAUNCH=""
   if [ -d ".git" ] && command -v git >/dev/null 2>&1; then
+    OLD_STASH="$(git rev-parse -q --verify refs/stash || true)"
     git stash --include-untracked -q 2>/dev/null || true   # keep a fast-forward possible (e.g. edited .mcp.json)
     git pull --ff-only -q 2>/dev/null || echo "  (couldn't fast-forward; keeping current version)"
-    git stash pop -q 2>/dev/null || true
+    # Put back what this run set aside, never an older stash. If it conflicts with the update, git
+    # keeps the stash; drop the half-merged files so the app still starts.
+    if [ "$(git rev-parse -q --verify refs/stash || true)" != "$OLD_STASH" ] && ! git stash pop -q >/dev/null 2>&1; then
+      git reset --hard -q || true
+      echo "  Your own changes to the app's files conflict with this update. They are saved: run 'git stash list'."
+    fi
     uv sync >/dev/null 2>&1 || true
     RELAUNCH=1   # git pull may have rewritten THIS launcher — re-exec the fresh copy below
   elif command -v uv >/dev/null 2>&1; then

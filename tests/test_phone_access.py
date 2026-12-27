@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from server import claude_bridge
+from server import ai_coach
 from server import config
 from server.web import app as app_module
 
@@ -71,7 +71,7 @@ def test_phone_access_endpoint(net):
     "my phone won't load it, could it be the firewall or my VPN?",
 ])
 def test_phone_questions_count_as_app_questions(q):
-    assert claude_bridge._looks_like_app_question(q)
+    assert ai_coach._looks_like_app_question(q)
 
 
 @pytest.mark.parametrize("q", [
@@ -80,11 +80,11 @@ def test_phone_questions_count_as_app_questions(q):
     "is the knight better on e5 than d4?",
 ])
 def test_chess_questions_do_not(q):
-    assert not claude_bridge._looks_like_app_question(q)
+    assert not ai_coach._looks_like_app_question(q)
 
 
 def _prompt(question):
-    return claude_bridge._compose_prompt(question, None, None, None, None, None)
+    return ai_coach._compose_prompt(question, None, None, None, None, None)
 
 
 def test_chat_gives_the_exact_address_when_on(net):

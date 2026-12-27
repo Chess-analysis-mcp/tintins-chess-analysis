@@ -1,7 +1,7 @@
 """Local ECO/opening name lookup, so games whose PGN lacks Opening/ECO headers still get
 named (e.g. Chess.com exports — Lichess ships the names, Chess.com bulk exports often don't).
 
-Engine-free and deterministic, like the motif heuristics in `history.py`. We vendor the
+Engine-free and deterministic, like the motif heuristics in `motifs.py`. We vendor the
 Lichess `chess-openings` dataset (`server/data/eco/{a..e}.tsv`, ~3.7k named lines) and key it
 by board EPD (FEN minus the move/halfmove counters) so transpositions collapse to the same
 position. Classification walks a game's positions in play order and keeps the DEEPEST match —
@@ -75,17 +75,3 @@ def classify_from_fens(fens: list[str]) -> tuple[Optional[str], Optional[str]]:
         if hit:
             best = hit
     return best
-
-
-def classify_from_pgn(pgn: str) -> tuple[Optional[str], Optional[str]]:
-    """Deepest (eco, name) match for a full PGN string (convenience for callers without a
-    pre-built timeline, e.g. tests/backfill). Replays the mainline and reuses the FEN path."""
-    game = chess.pgn.read_game(io.StringIO(pgn))
-    if game is None:
-        return (None, None)
-    fens: list[str] = []
-    board = game.board()
-    for move in game.mainline_moves():
-        board.push(move)
-        fens.append(board.fen())
-    return classify_from_fens(fens)
