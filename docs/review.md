@@ -88,7 +88,7 @@ as the launcher. This may take a while. It does not call an AI provider.
 
 ## Verification
 
-Run `uv run --extra dev pytest`; the README also describes the Node and browser tests. For manual checks, open a completed game, compare
+Run `uv run --extra dev pytest`; [Settings and development](settings-and-development.md#run-the-tests) also describes the Node and browser tests. For manual checks, open a completed game, compare
 the two player scores, step through a mistake, flip the board, try an alternative,
 and return to the game. Check the game list with two games played on the same day
 and imported in reverse order. Test desktop and phone layouts, the personal puzzle

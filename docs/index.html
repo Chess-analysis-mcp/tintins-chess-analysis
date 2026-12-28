@@ -4,14 +4,12 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Tintin's AI Chess Analysis: your mistakes, explained in words</title>
-  <meta name="description" content="Analyze a chess game with Stockfish, find where you went wrong, and, unlike a bare engine, get every mistake explained in plain words by Snowie, your AI coach, grounded in real engine lines. Plus a built-in puzzle trainer with real ratings and a coach that teaches each solution." />
-  <!-- Favicon reuses the app's icon (one level up from docs/). -->
-  <link rel="icon" type="image/png" href="../frontend/favicon-32.png" />
-  <link rel="icon" type="image/svg+xml" href="../frontend/favicon.svg" />
+  <meta name="description" content="Analyze a chess game with Stockfish, find where you went wrong, and, unlike a bare engine, get every move explained in plain words, then ask Snowie, your AI coach, about it with your Claude or ChatGPT plan. Plus a built-in puzzle trainer with real ratings and a coach that teaches each solution." />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
   <!-- Social share preview uses the hero screenshot. -->
   <meta property="og:title" content="Tintin's AI Chess Analysis: your mistakes, explained in words" />
   <meta property="og:description" content="Stockfish finds where you went wrong; this tool tells you why, in plain English." />
-  <meta property="og:image" content="screenshots/chess_new_pipeline.png" />
+  <meta property="og:image" content="https://chess-analysis-mcp.github.io/tintins-chess-analysis/screenshots/review.png" />
   <link rel="canonical" href="https://chess-analysis-mcp.github.io/tintins-chess-analysis/" />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://chess-analysis-mcp.github.io/tintins-chess-analysis/" />
@@ -30,18 +28,18 @@
         "name": "Tintin's AI Chess Analysis",
         "alternateName": "Chess Review MCP",
         "url": "https://chess-analysis-mcp.github.io/tintins-chess-analysis/",
-        "description": "An open-source chess coach that pairs a Stockfish engine review with an LLM: it finds every inaccuracy, mistake and blunder in your game, then explains each one in plain English, grounded in the real engine lines rather than guessed. Includes an interactive board, a cross-game coaching profile, and a rated puzzle trainer.",
+        "description": "An open-source chess coach that finds every inaccuracy, mistake and blunder in your game with Stockfish and explains it in plain English, grounded in the real engine lines rather than guessed. An optional AI coach answers your questions using Claude, ChatGPT or your own model. Includes an interactive board, a cross-game coaching profile, and a rated puzzle trainer.",
         "applicationCategory": "GameApplication",
         "applicationSubCategory": "Chess analysis",
         "operatingSystem": "macOS, Windows, Linux",
-        "softwareVersion": "2.1.0",
+        "softwareVersion": "2.5.0",
         "downloadUrl": "https://github.com/Chess-analysis-mcp/tintins-chess-analysis/releases/latest",
         "installUrl": "https://github.com/Chess-analysis-mcp/tintins-chess-analysis/releases/latest",
         "codeRepository": "https://github.com/Chess-analysis-mcp/tintins-chess-analysis",
         "programmingLanguage": "Python",
         "license": "https://opensource.org/licenses/MIT",
         "isAccessibleForFree": true,
-        "screenshot": "https://chess-analysis-mcp.github.io/tintins-chess-analysis/screenshots/chess_new_pipeline.png",
+        "screenshot": "https://chess-analysis-mcp.github.io/tintins-chess-analysis/screenshots/review.png",
         "offers": {
           "@type": "Offer",
           "price": "0",
@@ -54,12 +52,14 @@
         },
         "featureList": [
           "Full-game Stockfish review with Lichess-style inaccuracy, mistake and blunder thresholds",
-          "Every mistake explained in plain English by an LLM coach, grounded in real engine lines",
+          "Every move explained in plain English, with no AI needed",
+          "Optional AI coach that runs on Claude, ChatGPT or your own model, grounded in real engine lines",
+          "Report comparing both players, with accuracy, move grades and brilliant moves",
           "Interactive board with eval bar, win graph, and played, best and refutation move arrows",
-          "Imports games from Lichess, Chess.com, or any pasted PGN",
+          "Syncs games from Lichess and Chess.com, or opens any pasted PGN",
           "Cross-game history and a coaching profile that tracks recurring mistake motifs",
           "Puzzle trainer with Glicko-2 ratings, a timed Storm rush, and AI-explained solutions",
-          "Runs locally; works as a Model Context Protocol (MCP) server inside Claude Code",
+          "Runs locally on your computer; can also be used inside Claude Code through MCP",
           "Optional fully offline AI via a local LLM such as Ollama or LM Studio",
           "Use the board on your phone or tablet over your Wi-Fi, opened by scanning a QR code"
         ]
@@ -70,18 +70,26 @@
         "mainEntity": [
           {
             "@type": "Question",
-            "name": "How do I install the claude CLI, and how is it different from the Claude app?",
+            "name": "How do I connect Claude or ChatGPT?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "The claude CLI (Claude Code) is a separate program that runs in your computer's terminal. It is not the Claude desktop app or the claude.ai website, but it signs in with the same Claude subscription, so there is no extra account, no API key, and no per-token bill. This app uses the CLI behind the scenes to write the plain-English coaching, which is why you need it installed and logged in. Note: the engine review itself (the mistake list, eval bar, win graph, and arrows) works without the CLI. You only need it for the conversational coaching and the AI summaries."
+              "text": "Each one needs a small free program that signs in with the plan you already have: Claude Code for a Claude plan, or the Codex CLI for a ChatGPT Plus or Pro plan. There is no API key and no per-token bill; questions count toward your plan's normal limits. Claude is used unless you pick something else. To use ChatGPT, open Settings, Engine & AI, ChatGPT subscription, and turn on Use my ChatGPT subscription."
             }
           },
           {
             "@type": "Question",
-            "name": "Can I use my own model or API key instead of a Claude subscription?",
+            "name": "Do I need an AI at all?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Yes, in two ways. Run a model on your own machine, with no Claude subscription, no login, and not even the claude CLI, using any server with an OpenAI-compatible API such as Ollama, LM Studio or llama.cpp. Or paste the API key of a hosted provider (OpenRouter, Groq, Together, DeepSeek, Azure OpenAI and others) and the app talks to it directly, with no gateway needed in front of it. There is also an Anthropic API key option if you want Claude itself without a subscription, billed per token. Your keys are stored on the computer running the app and are never sent to other devices that open the board over your network. Quality depends on the model you point at, so small local models explain less well than Claude. The Stockfish engine review is always fully local either way."
+              "text": "No. The game review, the note on every move, the report, the arrows and the puzzles all work with Stockfish alone. You only need an AI for the chat, the written game summaries and the puzzle explanations."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Can I use my own model or API key instead?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes, in two ways. Run a model on your own machine, with no subscription and no login, using any server with an OpenAI-compatible API such as Ollama, LM Studio or llama.cpp. Or paste the API key of a hosted provider (OpenRouter, Groq, Together, DeepSeek, Azure OpenAI and others) and the app talks to it directly, with no gateway needed in front of it. There is also an Anthropic API key option if you want Claude itself without a subscription, billed per token. Your keys are stored on the computer running the app and are never sent to other devices that open the board over your network. Quality depends on the model you point at, so small local models explain less well than Claude or ChatGPT. The Stockfish engine review is always fully local either way."
             }
           },
           {
@@ -89,7 +97,7 @@
             "name": "Can I use it on my phone or tablet?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Yes. The app keeps running on your computer, and your phone opens the same board over your Wi-Fi, with a layout made for small screens: a full-width board, a bottom toolbar, and a badge on each move showing at a glance whether it was a blunder or the best move. Note: keep the computer on and the app running while you use your phone. Only turn this on at home or on another network you trust, since anyone on that network could open the board."
+              "text": "Yes. The app keeps running on your computer, and your phone opens the same board over your Wi-Fi, with a layout made for small screens: a full-width board, the move buttons right below it, and a badge on each move showing at a glance whether it was a blunder or the best move. Note: keep the computer on and the app running while you use your phone. Other devices can't use the board without scanning the code, but the connection isn't encrypted, so only turn this on at home or on another network you trust."
             }
           }
         ]
@@ -104,13 +112,10 @@
   <header class="hero">
     <div class="wrap">
       <div class="brand">Tintin's AI Chess Analysis</div>
-      <span class="eyebrow">A chess coach you can talk to, that doesn't make things up</span>
-      <h1>Stop guessing <span class="accent">why</span> you lost.</h1>
+      <h1>Stop guessing why you lost.</h1>
       <p class="tagline">
-        Ask <strong>why</strong> a move was a mistake, or <strong>what</strong> you should have played
-        instead, and get a straight answer in plain words. <strong>Snowie</strong>, your AI coach, is
-        built on a full Stockfish review of your game, so every explanation is grounded in the real
-        lines the engine saw rather than guessed. Then sharpen up in the built-in
+        Stockfish reviews your whole game and every move gets a note in plain words. Want to know
+        more? Ask <strong>Snowie</strong>, your AI coach. Then sharpen up in the
         <strong>puzzle trainer</strong>, where the same coach teaches the pattern behind every solution.
       </p>
       <div class="buttons">
@@ -120,19 +125,14 @@
       </div>
 
       <p class="local-note">
-        Runs locally on your machine, and the AI coach uses your <strong>existing Claude
-        subscription</strong>. No API keys, no per-token bills. Prefer fully offline? Point the coach
-        at a <strong>local model</strong> (Ollama, LM Studio, &hellip;) with no Claude account at all.
+        Free, and runs on your own computer. The AI coach is <strong>optional</strong>
+        and works with an existing Claude or ChatGPT plan, or your own model.
       </p>
 
-      <!-- HERO SCREENSHOT: docs/screenshots/chess_new_pipeline.png
-           A single shot of the whole app: the board with a mistake selected (gray "played" arrow +
-           green best-move arrows + red refutation arrow), the eval bar, the win graph underneath,
-           the mistake list, the Snowie AI-coach chat, and the Games panel. -->
       <figure>
-        <img class="shot" src="screenshots/chess_new_pipeline.png"
-             alt="The review board: a chess position with played, best, and refutation arrows, an eval bar, a win graph, a mistake list, the Snowie AI coach answering a question, and the Games panel." />
-        <figcaption>The whole app at a glance: a Lichess-style board, the eval bar and win graph, your mistake list, and Snowie, your AI coach, all in one view.</figcaption>
+        <img class="shot" src="screenshots/review.png" width="2560" height="1720"
+             alt="The review board on Paul Morphy's Opera Game: a brilliant knight sacrifice with an explanation, the win graph, the graded moves, and a report comparing both players' accuracy." />
+        <figcaption>Paul Morphy's Opera Game: a brilliant sacrifice explained in words, next to a report on both players.</figcaption>
       </figure>
     </div>
   </header>
@@ -143,20 +143,20 @@
       <h2>An engine tells you what. This tells you why.</h2>
       <p class="lead">
         A raw engine spits out a number and a best move. That's great if you already understand the
-        position, and useless if you don't. Snowie, the built-in AI coach, turns that number into a sentence.
+        position, and useless if you don't. This app turns that number into a sentence.
       </p>
       <div class="contrast">
         <div class="card before">
           <div class="label">A bare engine</div>
-          <div class="eval">−3.7</div>
-          <p>Best move: c3. …and you're left to figure out the rest yourself.</p>
+          <div class="eval">+0.7</div>
+          <p>Best move: Qb3. …and you're left to figure out the rest yourself.</p>
         </div>
         <div class="card after">
           <div class="label">Snowie, your AI coach</div>
           <p class="quote">
-            “<b>Nf3 was a blunder</b>. Your win chance fell from 81% to 57%. The crushing reply was
-            <b>c3!</b>, kicking the knight with nowhere safe to go. Instead, Nf3 invited …Nxf3+ and
-            handed back the whole advantage.”
+            “<b>Bc3 looks natural because it attacks the queen, but it lets Black trade queens.</b>
+            Black's king is stuck in the middle, so you want queens on the board. <b>Qb3</b> keeps the
+            attack going and hits two pawns at once.”
           </p>
         </div>
       </div>
@@ -170,42 +170,55 @@
       <p class="lead">Everything is built from one Stockfish sweep of your game: no guessing, no estimates.</p>
       <div class="features">
         <div class="feature">
-          <span class="icon">💬</span>
           <h3>Explained in words</h3>
-          <p>Every inaccuracy, mistake, and blunder gets a concrete comment: the better move, its line, and how your move gets punished.</p>
+          <p>Every move gets a short note: the idea behind it, the better move, and how a mistake gets punished. No AI or internet needed.</p>
         </div>
         <div class="feature">
-          <span class="icon">♟️</span>
           <h3>Interactive board</h3>
           <p>Replay each mistake, drag a piece to try your own idea, and free-explore any variation with instant engine feedback. Works on your phone too: scan a QR code to open it over your Wi-Fi.</p>
         </div>
         <div class="feature">
-          <span class="icon">📈</span>
-          <h3>Eval bar + win graph</h3>
-          <p>A Lichess-style win graph across the whole game, oriented to the side you played. Click or arrow-key to scrub.</p>
+          <h3>Report on both players</h3>
+          <p>Accuracy, move grades and each phase of the game, side by side. Great sacrifices are marked brilliant, and a win graph shows where the game turned.</p>
         </div>
         <div class="feature">
-          <span class="icon">🧭</span>
           <h3>Move arrows</h3>
           <p>See the move you played, the engine's best moves (live multi-PV), and the refutation of any move you try.</p>
         </div>
         <div class="feature">
-          <span class="icon">🗣️</span>
-          <h3>AI coach (Snowie)</h3>
-          <p>Ask Snowie “why is this bad?” or “what should I do here?” and it answers from pre-computed engine facts, so it stays grounded.</p>
+          <h3>AI coach (Snowie) 🐶</h3>
+          <p>Ask Snowie “why is this bad?” or “what should I do here?” It answers from Stockfish's analysis, not from a guess.</p>
         </div>
         <div class="feature">
-          <span class="icon">🎯</span>
           <h3>Coaching profile</h3>
           <p>Every game is saved locally and tagged for recurring weaknesses (hung pieces, missed forks, time trouble) that build into your profile.</p>
         </div>
       </div>
+    </div>
+  </section>
 
-      <div class="legend">
-        <span class="chip"><span class="dot played"></span> the move you played</span>
-        <span class="chip"><span class="dot best"></span> the engine's best move</span>
-        <span class="chip"><span class="dot refute"></span> the refutation of a bad try</span>
+  <!-- ===================== AI COACH ===================== -->
+  <section id="ai">
+    <div class="wrap">
+      <h2>An AI coach that knows your game</h2>
+      <p class="lead">
+        Snowie sees the position on your board and what Stockfish found in it, so you can just ask,
+        the way you would ask a coach sitting next to you.
+      </p>
+      <div class="contrast">
+        <div class="card ai">
+          <p class="bubble ask">What happens if Black takes the knight? Answer in three sentences.</p>
+          <p class="bubble">If Black takes with <b>10...cxb5</b>, you play <b>11.Bxb5+</b>, exposing Black’s king. After 11...Nbd7 12.O-O-O, your rook joins the attack on the open d-file. Black’s mistake gives you a crushing attack, which led to checkmate on move 17 in your game.</p>
+        </div>
+        <ul class="ai-can">
+          <li><strong>Ask about any move.</strong> Why it was bad, what to play instead, or what happens if you try something else.</li>
+          <li><strong>Get the story of the game.</strong> A short summary of where it turned and what to work on.</li>
+          <li><strong>Understand puzzles.</strong> After you solve one, Snowie explains the idea behind it.</li>
+        </ul>
       </div>
+      <p class="ai-more">
+        Works with an existing Claude or ChatGPT plan, or your own model. <a href="#faq">How to set it up</a>
+      </p>
     </div>
   </section>
 
@@ -214,34 +227,27 @@
     <div class="wrap">
       <h2>Tactics that come with a coach</h2>
       <p class="lead">
-        Most puzzle trainers just mark you right or wrong. This one gives you a real rating
-        that moves as you solve, and explains the idea behind every solution, the same way it
-        explains your games.
+        Most puzzle trainers just mark you right or wrong. This one explains the idea
+        behind every solution, the same way it explains your games.
       </p>
 
-      <!-- PUZZLE SCREENSHOT: docs/screenshots/puzzle_img1_chess.png
-           The puzzle mode: board on the left, and a slim rail with the Solve / Storm switch, the
-           Tactics / From your games source toggle, "train my weaknesses", easier/harder, the daily
-           streak flame, and the AI coach explaining why the tempting captures fail. -->
       <figure>
         <img class="shot" src="screenshots/puzzle_img1_chess.png"
-             alt="Puzzle mode: a tactics position with the Solve / Storm switch, a Tactics / From your games source toggle, a 'train my weaknesses' filter, easier/harder controls, a daily-streak flame, and the AI coach explaining why each tempting capture fails." />
-        <figcaption>Puzzle mode: one board, one clear prompt, and a coach that teaches the motif, not just the move.</figcaption>
+             width="2560" height="1720"
+             alt="Puzzle mode: a solved mate in two, the new puzzle rating, and the coach explaining the attack on f7 and the pattern to remember." />
+        <figcaption>A solved mate in two. The coach explains why it works and what to look for next time.</figcaption>
       </figure>
 
       <div class="features" style="margin-top: 36px;">
         <div class="feature">
-          <span class="icon">🧩</span>
           <h3>Rated tactics</h3>
-          <p>Puzzles from the CC0 Lichess database, with a real rating that moves on every solve or miss, plus a "train my weaknesses" filter tuned to your profile.</p>
+          <p>Puzzles from the CC0 Lichess database, with a real rating, plus a "train my weaknesses" filter tuned to your profile.</p>
         </div>
         <div class="feature">
-          <span class="icon">✨</span>
           <h3>The coach explains why</h3>
           <p>Press "Explain why" and the coach names the motif and walks the line. Miss it, and it first shows why your move failed, then teaches the win.</p>
         </div>
         <div class="feature">
-          <span class="icon">🔁</span>
           <h3>Your own blunders</h3>
           <p>A "From your games" source turns positions you actually botched into engine-checked practice puzzles, with a link back to the full game.</p>
         </div>
@@ -255,7 +261,7 @@
       <h2>Bring in your games</h2>
       <p class="lead">Pull your games straight from <strong>Lichess</strong> or <strong>Chess.com</strong>
         by username, or paste any PGN from anywhere, then walk through them move by move. Set your
-        Chess.com username once and new games sync in automatically.</p>
+        username once and new games from both sites are synced and reviewed in the background.</p>
     </div>
   </section>
 
@@ -264,13 +270,25 @@
     <div class="wrap">
       <h2>How it works</h2>
       <p class="lead">
-        One process holds one Stockfish engine and one analysis. A Claude Code terminal (via MCP) and
-        an interactive browser board both read from it, so they never disagree.
+        The engine finds the facts first. The AI only explains them, so it never has to guess who is winning.
       </p>
-      <div class="arch">
-        <img src="chess_mcp_architecture.svg"
-             alt="Architecture: Claude Code in the terminal and a browser board both connect into one Python process holding an MCP server, a shared Stockfish engine and session, and a FastAPI web server." />
-      </div>
+      <ol class="steps">
+        <li>
+          <h3>Stockfish checks every move</h3>
+          <p>It finds the best move, the likely reply and how much each move changed your chances.</p>
+          <span class="where">On your computer</span>
+        </li>
+        <li>
+          <h3>The app puts it into words</h3>
+          <p>You get grades, notes, a report, and the habits that keep costing you games.</p>
+          <span class="where">On your computer</span>
+        </li>
+        <li>
+          <h3>You ask, Snowie answers</h3>
+          <p>Your question goes to the AI together with those engine facts and lines.</p>
+          <span class="where ai">The AI you choose</span>
+        </li>
+      </ol>
     </div>
   </section>
 
@@ -278,35 +296,36 @@
   <section id="start">
     <div class="wrap">
       <h2>Get started</h2>
-      <p class="lead">Works with games from anywhere — Lichess, Chess.com, or any PGN. It runs locally and
-        sets itself up: <strong>no Python, no Homebrew, nothing to install first</strong> — it fetches
+      <p class="lead">Works with games from anywhere: Lichess, Chess.com, or any PGN. It runs locally and
+        sets itself up: <strong>no Python, no Homebrew, nothing to install first</strong>. It fetches
         Stockfish and the rest on first launch.</p>
       <div class="start-steps">
         <div class="opt">
-          <h3>Review my games — Mac</h3>
+          <h3>Review my games: Mac</h3>
           <p>
             <a href="https://github.com/Chess-analysis-mcp/tintins-chess-analysis/releases/latest"><strong>Download
             Tintin's AI Chess Analysis.app</strong></a> (from Releases), drag it into
             <strong>Applications</strong>, and open it (first time, unsigned: double-click, then
             <strong>System Settings → Privacy &amp; Security → Open Anyway</strong>). It installs
-            everything itself — no Homebrew or Python needed — then opens the board; paste any PGN, or
+            everything itself, then opens the board; paste any PGN, or
             enter a Lichess or Chess.com username to load your recent games.
           </p>
           <p class="opt-readme"><a href="https://github.com/Chess-analysis-mcp/tintins-chess-analysis#review-mac">Full Mac steps in the README →</a></p>
         </div>
         <div class="opt">
-          <h3>Review my games — Windows / Linux</h3>
+          <h3>Review my games: Windows / Linux</h3>
           <p>
-            Double-click <strong>Tintin's AI Chess Analysis.bat</strong> (Windows) or
+            <a href="https://github.com/Chess-analysis-mcp/tintins-chess-analysis/archive/refs/heads/main.zip"><strong>Download
+            the ZIP</strong></a>, unzip it, and double-click <strong>Tintin's AI Chess Analysis.bat</strong> (Windows) or
             <strong>Tintin's AI Chess Analysis.command</strong> (Linux). The first launch installs
-            everything, then opens the board — paste any PGN, or load your recent Lichess or Chess.com games.
+            everything, then opens the board. Paste any PGN, or load your recent Lichess or Chess.com games.
           </p>
           <p class="opt-readme"><a href="https://github.com/Chess-analysis-mcp/tintins-chess-analysis#review-windows-linux">Full Windows / Linux steps in the README →</a></p>
         </div>
         <div class="opt">
-          <h3>Use it inside Claude Code</h3>
+          <h3>Optional: use it inside Claude Code</h3>
           <p>
-            Run <code>./install.sh</code> (or <code>install.ps1</code> on Windows) and reload Claude
+            Prefer the terminal? The same reviews are available as an MCP server. Run <code>./install.sh</code> (or <code>install.ps1</code> on Windows) and reload Claude
             Code. Paste a PGN, say “analyze this game,” and Claude narrates your mistakes and hands
             you the board link.
           </p>
@@ -326,18 +345,17 @@
       <h2>FAQ</h2>
 
       <details class="faq">
-        <summary>How do I install the <code>claude</code> CLI, and how is it different from the Claude app?</summary>
+        <summary>How do I connect Claude or ChatGPT?</summary>
         <div class="faq-body">
           <p>
-            The <code>claude</code> CLI (Claude Code) is a separate program that runs in your computer's
-            <strong>terminal</strong>. It is not the Claude desktop app or the claude.ai website, but it
-            signs in with the <strong>same Claude subscription</strong>, so there is no extra account, no
-            API key, and no per-token bill. This app uses the CLI behind the scenes to write the
-            plain-English coaching, which is why you need it installed and logged in.
+            Each one needs a small free program that signs in with the plan you already have:
+            <strong>Claude Code</strong> for a Claude plan, or the <strong>Codex CLI</strong> for a
+            ChatGPT Plus or Pro plan. There is no API key and no per-token bill; questions count toward your
+            plan's normal limits. These are separate from the Claude and ChatGPT apps and websites.
           </p>
 
           <details class="faq-sub">
-            <summary>Show installation steps</summary>
+            <summary>Set up Claude</summary>
             <div class="faq-body">
               <p>Open a terminal and install Claude Code with one of these (the native install is recommended):</p>
               <pre><code># macOS / Linux / WSL
@@ -357,19 +375,44 @@ irm https://claude.ai/install.ps1 | iex</code></pre>
             </div>
           </details>
 
+          <details class="faq-sub">
+            <summary>Set up ChatGPT</summary>
+            <div class="faq-body">
+              <p>Install the <a href="https://developers.openai.com/codex/cli">Codex CLI</a> and sign in:</p>
+              <pre><code>npm install -g @openai/codex
+codex login</code></pre>
+              <p>
+                Choose <strong>Sign in with ChatGPT</strong>. Then, in the board, open
+                <strong>&#9881; Settings &rarr; Engine &amp; AI &rarr; ChatGPT subscription</strong>, turn on
+                <strong>Use my ChatGPT subscription</strong>, and <strong>Save</strong>. The line under it
+                tells you whether Codex was found and is signed in.
+              </p>
+            </div>
+          </details>
+
           <p class="muted">
-            Note: the engine review itself (the mistake list, eval bar, win graph, and arrows) works
-            without the CLI. You only need it for the conversational coaching and the AI summaries.
+            Note: Claude is used unless you pick something else in Settings. You can switch at any time.
           </p>
         </div>
       </details>
 
       <details class="faq">
-        <summary>Can I use my own model or API key instead of a Claude subscription?</summary>
+        <summary>Do I need an AI at all?</summary>
+        <div class="faq-body">
+          <p>
+            No. The game review, the note on every move, the report, the arrows and the puzzles all work
+            with Stockfish alone. You only need an AI for the chat, the written game summaries and the
+            puzzle explanations.
+          </p>
+        </div>
+      </details>
+
+      <details class="faq">
+        <summary>Can I use my own model or API key instead?</summary>
         <div class="faq-body">
           <p>
             Yes, in two ways. Run a model <strong>on your own machine</strong>, with
-            <strong>no Claude subscription, no login, and not even the <code>claude</code> CLI</strong>,
+            <strong>no subscription and no login</strong>,
             using any server with an OpenAI-compatible API (<a href="https://ollama.com">Ollama</a>,
             LM Studio, llama.cpp). Or paste the <strong>API key</strong> of a hosted provider
             (OpenRouter, Groq, Together, DeepSeek, Azure OpenAI and others) and the app talks to it
@@ -406,7 +449,7 @@ ollama pull qwen2.5-coder</code></pre>
               <p>
                 <strong>With Claude, billed per token:</strong> paste an Anthropic API key under
                 <strong>Claude API key</strong> in the same place and pick a model. Clear the model URL
-                to go back to your Claude subscription.
+                to go back to your Claude or ChatGPT plan.
               </p>
               <p>
                 Your keys are stored on the computer running the app, and are never sent to other devices
@@ -417,7 +460,7 @@ ollama pull qwen2.5-coder</code></pre>
 
           <p class="muted">
             Note: quality depends on the model you point at, so small local models explain less well
-            than Claude. The Stockfish engine review is always fully local either way.
+            than Claude or ChatGPT. The Stockfish engine review is always fully local either way.
           </p>
         </div>
       </details>
@@ -464,7 +507,6 @@ ollama pull qwen2.5-coder</code></pre>
   <footer>
     <div class="wrap">
       <a href="https://github.com/Chess-analysis-mcp/tintins-chess-analysis">github.com/Chess-analysis-mcp/tintins-chess-analysis</a>
-      <div class="made">Built with Stockfish · MCP · Claude · © DimaPdemler</div>
     </div>
   </footer>
 
