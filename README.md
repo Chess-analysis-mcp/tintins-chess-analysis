@@ -362,7 +362,7 @@ A **tactics trainer** built into the same board. Flip the header switch from **A
 **Puzzles** and the whole workspace collapses to a calm, board-first solve layout: one big board,
 one clear prompt, and a slim rail.
 
-![Puzzle mode: a tactics position with the Solve / Storm switch, the Tactics / From your games source toggle, a "train my weaknesses" filter, easier/harder controls, the daily-streak flame, and the AI coach explaining why the tempting captures fail](docs/screenshots/puzzle_img1_chess.png)
+![Puzzle mode: a solved mate in two, the new puzzle rating, and the AI coach explaining the attack on f7](docs/screenshots/puzzle_img1_chess.png)
 
 - **Rated tactics with real Glicko-2.** Puzzles come from the CC0 **Lichess puzzle database**,
   sliced into rating-banded, theme-stratified shards. Each solve or miss moves your rating with a
