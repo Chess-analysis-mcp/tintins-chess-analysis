@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/Chess-analysis-mcp/tintins-chess-analysis/actions/workflows/ci.yml/badge.svg)](https://github.com/Chess-analysis-mcp/tintins-chess-analysis/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Website](https://img.shields.io/badge/Website-chess--analysis--mcp.github.io-2ea44f)](https://chess-analysis-mcp.github.io/tintins-chess-analysis/)
+[![Website](https://img.shields.io/badge/Website-tintinchess.com-2ea44f)](https://www.tintinchess.com/)
 
 Stockfish reviews your whole chess game, and every move gets a note in plain words. Want to know more?
 Ask **Snowie**, your AI coach, who answers from the engine's analysis instead of guessing. There is a
@@ -11,7 +11,7 @@ puzzle trainer too.
 ![A brilliant knight sacrifice from Paul Morphy's Opera Game, explained in words next to a report on both players](docs/screenshots/review.png)
 
 It's free and runs on your own computer. The AI coach is **optional** and works with an existing Claude
-or ChatGPT plan, or your own model. [See the website](https://chess-analysis-mcp.github.io/tintins-chess-analysis/)
+or ChatGPT plan, or your own model. [See the website](https://www.tintinchess.com/)
 for a quick tour.
 
 ## Installation
