@@ -101,8 +101,8 @@ Linux you click **Update now**. Your games and settings are kept. [Details](docs
 
 ## Privacy
 
-Games, reviews and settings stay on your computer. The app goes online to fetch your games, download
-puzzles, look up endgames for the coach and check for updates. If you use an online AI, your question goes
+Games, reviews and settings stay on your computer. The app goes online mainly to fetch your games,
+download puzzles and check for updates. If you use an online AI, your question goes
 to that provider with the position and the engine's analysis. Your recurring mistakes are sent too, unless
 you turn that off in **⚙ Settings → Coaching**.
 
