@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  {% seo %}
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="stylesheet" href="/style.css" />
+  <link rel="stylesheet" href="/pages.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="brand" href="/">Tintin's AI Chess Analysis</a>
+      <nav>
+        <a href="/guide.html">Guide</a>
+        <a href="/ai-setup.html">AI setup</a>
+        <a href="https://github.com/Chess-analysis-mcp/tintins-chess-analysis">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap page">
+    {{ content }}
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <p>
+        <a href="/">Home</a> ·
+        <a href="/free-chess-game-review/">Free game review</a> ·
+        <a href="/chess-mcp-server/">Chess MCP server</a> ·
+        <a href="/review.html">How scoring works</a>
+      </p>
+      <p>An independent project, not affiliated with Chess.com, Lichess or Anthropic.</p>
+    </div>
+  </footer>
+</body>
+</html>

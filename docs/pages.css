@@ -1,0 +1,31 @@
+/* Guides and search pages. Colors, buttons and code come from style.css, which the homepage shares. */
+
+.site-header { border-bottom: 1px solid var(--border); padding: 18px 0; }
+.site-header .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; justify-content: space-between; }
+.site-header .brand { font-weight: 700; }
+.site-header nav { display: flex; gap: 20px; }
+.site-header nav a { color: var(--muted); }
+
+.page { padding-top: 40px; padding-bottom: 40px; overflow-wrap: break-word; }
+.page h1 { font-size: clamp(30px, 5vw, 42px); line-height: 1.15; margin: 0 0 18px; }
+.page h2 { font-size: 25px; line-height: 1.25; margin: 44px 0 12px; }
+.page h3 { font-size: 18px; margin: 28px 0 8px; }
+.page img { max-width: 100%; height: auto; border: 1px solid var(--border); border-radius: 10px; }
+.page li { margin: 6px 0; }
+.page p a, .page li a, .page td a { text-decoration: underline; }
+.page .buttons { justify-content: flex-start; margin: 26px 0 32px; }
+.page .buttons a { text-decoration: none; }
+.page .intro { font-size: 19px; color: var(--muted); }
+
+.page table { display: block; overflow-x: auto; border-collapse: collapse; margin: 20px 0; font-size: 15px; }
+.page th, .page td { border: 1px solid var(--border); padding: 10px 14px; text-align: left; vertical-align: top; overflow-wrap: normal; }
+.page th { background: var(--panel); }
+
+.page pre { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; overflow-x: auto; }
+.page pre code { background: none; padding: 0; }
+.page blockquote { margin: 18px 0; padding: 2px 20px; border-left: 3px solid var(--accent); background: var(--panel); }
+
+@media (max-width: 720px) {
+  .page table { font-size: 14px; }
+  .page th, .page td { padding: 8px; }
+}
