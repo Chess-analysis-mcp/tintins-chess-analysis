@@ -1,0 +1,23 @@
+# GitHub Pages settings. index.html has no front matter, so none of this changes the homepage.
+title: Tintin's AI Chess Analysis
+url: https://www.tintinchess.com
+plugins:
+  - jekyll-sitemap
+exclude:
+  - agents
+  - screenshots/README.md
+
+# Descriptions live here rather than in the guides, where GitHub would show them as a table.
+defaults:
+  - scope: { path: "" }
+    values: { image: /screenshots/review.png }
+  - scope: { path: guide.md }
+    values: { description: "How to use Tintin's AI Chess Analysis: the review board, loading Lichess and Chess.com games, puzzles, your coaching profile, phone access and Claude Code." }
+  - scope: { path: ai-setup.md }
+    values: { description: "Connect the AI chess coach to a Claude or ChatGPT plan, a local model in Ollama or LM Studio, or an API key." }
+  - scope: { path: review.md }
+    values: { description: "How accuracy, move grades and the optional game rating are calculated from Stockfish's analysis." }
+  - scope: { path: move-coach.md }
+    values: { description: "How the app explains chess moves in words using chess rules and Stockfish lines, without a language model." }
+  - scope: { path: settings-and-development.md }
+    values: { description: "Settings, environment variables, project layout and tests for Tintin's AI Chess Analysis." }
